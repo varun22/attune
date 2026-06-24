@@ -1,0 +1,81 @@
+%-------------------------
+% unicode-resume.tex — fixture for M3 non-ASCII round-trip test.
+% Contains: accented name (José Núñez), em-dash (—), curly quotes (" "),
+% and an accented char inside \textbf{} inline span.
+% Uses the resumeSubheading / resumeSubItem style so existing matchers apply.
+%-------------------------
+
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage[pdftex]{hyperref}
+
+% Minimal custom commands (mirrors template.tex contract)
+\newcommand{\resumeSubheading}[4]{%
+  \item
+  \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+    \textbf{#1} & #2 \\
+    \textit{\small#3} & \textit{\small #4} \\
+  \end{tabular*}\vspace{-5pt}
+}
+
+\newcommand{\resumeSubItem}[1]{\item #1 \vspace{-4pt}}
+
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=*]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+
+\begin{document}
+
+%----------HEADING-----------
+\begin{center}
+  {\Huge José Núñez} \\
+  \href{mailto:jose@example.com}{jose@example.com} $|$
+  \href{https://linkedin.com/in/josenunez}{linkedin.com/in/josenunez}
+\end{center}
+
+%-----------EXPERIENCE-----------
+\section{Experience}
+\resumeSubHeadingListStart
+
+  \resumeSubheading
+    {Acmé Corporation — Montréal}{Remote}
+    {Ingénieur Logiciel Senior}{Jan 2023 -- Present}
+    \resumeItemListStart
+      \resumeSubItem{Led the migration of a monolithic système to microservices — reduced déploiement time by 40\%.}
+      \resumeSubItem{Collaborated with \textbf{Héloïse Dupont} to design the caching layer, achieving "near-zero" latency.}
+      \resumeSubItem{Authored the architecture document titled \textbf{"Résilience \& Scalabilité"} adopted company-wide.}
+    \resumeItemListEnd
+
+  \resumeSubheading
+    {Bärwald GmbH}{Berlin, Germany}
+    {Software Engineer}{Jun 2020 -- Dec 2022}
+    \resumeItemListStart
+      \resumeSubItem{Implemented the Zürich-region failover cluster — improved uptime from 99.5\% to 99.95\%.}
+      \resumeSubItem{Built the \textbf{Ångström} metrics dashboard using React and TypeScript.}
+    \resumeItemListEnd
+
+\resumeSubHeadingListEnd
+
+%-----------EDUCATION-----------
+\section{Education}
+\resumeSubHeadingListStart
+  \resumeSubheading
+    {Université de Montréal}{Montréal, QC}
+    {Maîtrise en Informatique}{Sep 2018 -- May 2020}
+\resumeSubHeadingListEnd
+
+%-----------SKILLS-----------
+\section{Technical Skills}
+\begin{itemize}[leftmargin=0.15in, label={}]
+  \item{\small \textbf{Languages:} Python, TypeScript, Go, C\texttt{++}}
+  \item{\small \textbf{Frameworks:} React, Node.js, FastAPI}
+\end{itemize}
+
+\end{document}

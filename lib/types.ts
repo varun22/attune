@@ -1,0 +1,322 @@
+/**
+ * lib/types.ts — Shared contract types for ResuTailor.
+ *
+ * CODER defines and owns this file. FRONTEND imports from here and never edits it.
+ * Types are added as milestones define the contracts; nothing is fabricated ahead
+ * of its milestone. All shapes here come directly from PLAN.md §3.
+ */
+
+// ---------------------------------------------------------------------------
+// Database row shapes (PLAN.md §3 — `tailorings` table)
+// ---------------------------------------------------------------------------
+
+/**
+ * TailoringRow — the shape of a row in the `tailorings` Postgres table.
+ * `id`, `user_id`, `created_at` are set by the DB.
+ * `pdf_path` is a Supabase Storage object path.
+ * `keywords` is stored as jsonb (string array).
+ * `jd_snippet` is a short excerpt for display in history; never the full JD.
+ * `latex` is the tailored LaTeX source (stored server-side, never URL-exposed).
+ * `source_latex` is the original resume the user submitted.
+ */
+export interface TailoringRow {
+  id: string;
+  user_id: string;
+  created_at: string; // ISO-8601 timestamp
+  jd_snippet: string; // ≤200 chars, display only — no full JD content stored
+  keywords: string[]; // extracted keywords from the JD / tailoring pass
+  pdf_path: string; // supabase storage path, e.g. "{user_id}/{tailoring_id}.pdf"
+  latex: string; // tailored LaTeX source
+  source_latex: string; // original resume LaTeX source
+}
+
+/**
+ * TailoringRowInsert — the subset of TailoringRow that callers provide when
+ * creating a new row (DB generates `id`, `created_at`).
+ */
+export type TailoringRowInsert = Omit<TailoringRow, "id" | "created_at">;
+
+// ---------------------------------------------------------------------------
+// M3: Resume splitting (D1 span-substitution mechanism)
+// ---------------------------------------------------------------------------
+
+/**
+ * ExtractedSpan — a single natural-language text span extracted from the resume.
+ * `id`    — stable token id (e.g. "S1", "S2") assigned sequentially during extraction.
+ * `text`  — the raw extracted text as it appears in the source (may contain inline
+ *            LaTeX markup such as \textbf{...}; backslash-encoding is M4's job).
+ * `start` — inclusive JS string offset (UTF-16 code unit) of the span's first
+ *            character, as used by String.slice — NOT a UTF-8 byte offset.
+ *            source.slice(start, end) === text exactly.
+ * `end`   — exclusive JS string offset (UTF-16 code unit, one past the last
+ *            character), as used by String.slice — NOT a UTF-8 byte offset.
+ *
+ * These two offsets are the contract between split.ts and reassemble.ts.
+ * Both values are JS string (UTF-16 code-unit) indices — the same unit that
+ * String.prototype.slice, String.prototype.indexOf, and for-loop index
+ * arithmetic all operate on. Do NOT derive a Buffer byte length or a
+ * TextEncoder byte offset from these numbers; they will be wrong for any
+ * non-ASCII character (e.g. accented letters, em-dashes, curly quotes) whose
+ * UTF-8 encoding is longer than one byte.
+ */
+export interface ExtractedSpan {
+  id: string;    // "S1", "S2", …
+  text: string;  // the original text at [start, end)
+  start: number; // inclusive character offset in the source string
+  end: number;   // exclusive character offset in the source string
+}
+
+/**
+ * SplitResult — the output of lib/latex/split.ts `extractSpans`.
+ * `spans`       — ordered array of all extracted natural-language spans.
+ * `usedFallback`— true when the document could not be parsed into clean spans
+ *                 and the tier-2 full-document fallback path should be used
+ *                 (seam for M4/repair; split.ts currently always returns false).
+ */
+export interface SplitResult {
+  spans: ExtractedSpan[];
+  usedFallback: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Tailor provider seam (PLAN.md §3 — "Tailor provider (the Gemini↔Ollama seam)")
+// ---------------------------------------------------------------------------
+
+/**
+ * ResumeSpan — a single natural-language text span fed to the provider seam.
+ * `id` is a stable token (e.g. "S1", "S2") used to splice rewrites back in.
+ * `text` is the raw extracted text (backslash-encoded before the model call).
+ *
+ * ## M4 reconciliation note
+ *
+ * `byteOffset` and `byteLength` are historical misnomers — the actual values
+ * held here are JS string (UTF-16 code-unit) offsets/lengths, not UTF-8 byte
+ * counts. The canonical corrected type is ExtractedSpan (from M3). Callers
+ * mapping ExtractedSpan → ResumeSpan should use:
+ *   byteOffset = ExtractedSpan.start
+ *   byteLength = ExtractedSpan.end - ExtractedSpan.start
+ *
+ * ResumeSpan is retained in TailorInput because renaming the fields would be a
+ * breaking change to the provider seam. A future cleanup milestone may replace
+ * TailorInput["resumeSpans"] with ExtractedSpan[] directly.
+ */
+export interface ResumeSpan {
+  id: string;
+  text: string;
+  byteOffset: number; // JS string offset (UTF-16 code units) — see note above
+  byteLength: number; // JS string length (UTF-16 code units) — see note above
+}
+
+/**
+ * TailorInput — input to the provider's `tailorResume` function.
+ * Exactly one of `resumeSpans` (D1 span-substitution path) or `resumeBody`
+ * (tier-2 full-doc fallback) must be provided.
+ */
+export type TailorInput =
+  | {
+      resumeSpans: ResumeSpan[];
+      resumeBody?: never;
+      jobDescription: string;
+    }
+  | {
+      resumeSpans?: never;
+      resumeBody: string;
+      jobDescription: string;
+    };
+
+/**
+ * TailorOutput — what the provider returns after a successful tailoring pass.
+ * `rewritten` maps span ids → rewritten text (span-substitution path) OR
+ * contains the full rewritten body (tier-2 path, same key "body").
+ * `keywords` are extracted JD-relevant terms to surface in the UI.
+ */
+export interface TailorOutput {
+  rewritten: Record<string, string>; // span id → rewritten text, or "body" → full body
+  keywords: string[];
+}
+
+/**
+ * RepairInput — input to the provider's optional `repairLatex` method (M6).
+ *
+ * Called when the initial compile fails (422) and the route wants to ask the
+ * model to produce a corrected version.
+ *
+ * Design choice: repair is an OPTIONAL method on TailorProvider rather than a
+ * separate provider type. Rationale:
+ *   - Keeps the seam minimal — most providers (real or mock) can implement it.
+ *   - Avoids a parallel interface hierarchy for what is a sub-capability.
+ *   - The route checks `typeof provider.repairLatex === 'function'` before
+ *     calling it, so providers that omit it degrade gracefully (no repair loop).
+ *
+ * The structural encoding invariant (§5.1) applies here too: the provider
+ * encodes before the repair call and decodes after, just like tailorResume.
+ *
+ * `path` drives which prompt schema (spans vs. body) to use for the repair.
+ * The output schema is the same as the original tailorResume call so the
+ * route can parse and reassemble identically.
+ */
+export interface RepairInput {
+  /** The raw (un-encoded) compile error log from the compile service. */
+  compileLog: string;
+  /**
+   * The LaTeX that failed to compile.
+   * Span path: the already-reassembled LaTeX (after the first tailorResume).
+   * Body path: the full rewritten body from tailorResume.
+   */
+  failedLatex: string;
+  /** Which pipeline path produced the failing LaTeX. */
+  path: "span" | "body";
+  /** Span path only — the original spans that were rewritten. */
+  originalSpans?: ResumeSpan[];
+  /** Body path only — the job description (for context in the repair prompt). */
+  jobDescription?: string;
+}
+
+/**
+ * RepairOutput — what the provider returns after a repair attempt.
+ * Same shape as TailorOutput so reassembly logic is shared.
+ */
+export type RepairOutput = TailorOutput;
+
+/**
+ * TailorProvider — the interface every LLM backend must satisfy.
+ * Gemini is the default impl; Ollama (local) is the alternate.
+ * Swap by replacing the concrete module imported in lib/tailor/provider.ts.
+ *
+ * `repairLatex` is optional (M6). When present, the route calls it after a
+ * compile failure (≤2 attempts) before surfacing an error to the user.
+ * Providers that omit it are valid but disable the repair loop.
+ */
+export interface TailorProvider {
+  tailorResume(input: TailorInput): Promise<TailorOutput>;
+  repairLatex?(input: RepairInput): Promise<RepairOutput>;
+}
+
+// ---------------------------------------------------------------------------
+// Compile service contract (PLAN.md §3 — "Compile service")
+// ---------------------------------------------------------------------------
+
+/**
+ * CompileRequest — the JSON body sent to POST /compile on the compile service.
+ * `tex` is the full LaTeX source to compile. The service is stateless; all
+ * inputs must be self-contained (no external file references).
+ */
+export interface CompileRequest {
+  tex: string;
+}
+
+/**
+ * CompileSuccess — returned as raw PDF bytes (application/pdf) by the service.
+ * This shape is for documentation / client-side bookkeeping only; the actual
+ * HTTP response body is a binary stream, not JSON.
+ */
+export interface CompileSuccess {
+  status: 200;
+  pdfBytes: Uint8Array;
+}
+
+/**
+ * CompileFailure — returned as JSON (application/json, 422) when Tectonic
+ * cannot produce a PDF (syntax errors, missing packages, etc.).
+ */
+export interface CompileFailure {
+  error: string;
+  log: string;
+}
+
+/**
+ * CompileResult — discriminated union used by lib/compile/client.ts callers.
+ */
+export type CompileResult =
+  | { ok: true; pdfBytes: Uint8Array }
+  | { ok: false; error: string; log: string };
+
+// ---------------------------------------------------------------------------
+// JD boundary (PLAN.md §3 — "JD boundary (the v2 URL seam)")
+// ---------------------------------------------------------------------------
+
+/**
+ * GetJobDescriptionInput — v1 accepts a raw text paste; v2 will add a URL.
+ * The boundary function signature is:
+ *   getJobDescription(input: GetJobDescriptionInput): Promise<string>
+ */
+export type GetJobDescriptionInput =
+  | { type: "text"; content: string }
+  | { type: "url"; url: string }; // v2 — not implemented in v1
+
+// ---------------------------------------------------------------------------
+// API route request/response shapes (consumed by the frontend via fetch)
+// ---------------------------------------------------------------------------
+
+/**
+ * TailorApiRequest — the JSON body POSTed to /api/tailor.
+ *
+ * `latex`  — the full LaTeX source of the user's resume.
+ * `jd`     — the raw job description text (v1: text-only; v2 will add URL).
+ *
+ * Both fields are validated server-side with zod before use. Neither is ever
+ * written to logs, URLs, query strings, or analytics (privacy invariant).
+ */
+export interface TailorApiRequest {
+  latex: string;
+  jd: string;
+}
+
+/**
+ * TailorApiResponse — shape of the JSON envelope from POST /api/tailor.
+ *
+ * ## Shape rationale (M5 decision)
+ *
+ * On success the response is a JSON envelope containing:
+ *   - `pdfBase64`: the compiled PDF as a base64-encoded string.
+ *   - `keywords`: extracted JD-relevant keywords to display in the UI.
+ *   - `tailoringId`: null in M5 (no persistence yet); M7 will fill this in.
+ *
+ * Why base64 JSON envelope (not raw binary body + headers):
+ *   1. react-pdf / pdf.js accepts base64 data URIs directly — no extra
+ *      ArrayBuffer handling on the client for the happy path.
+ *   2. A single fetch() call returns the PDF AND keywords together, so the
+ *      frontend never needs to correlate two parallel responses.
+ *   3. Simpler to test: JSON.parse is predictable; multipart is not.
+ *   4. No custom fetch logic needed for error vs. success — both branches
+ *      are JSON with the same discriminant `ok` field.
+ *
+ * Trade-off: ~33 % size overhead vs. raw binary. For PDF resume sizes
+ * (typically < 200 KB), this is < 70 KB of overhead — acceptable for v1.
+ * A streaming binary response with keywords in a response header is a v2
+ * optimisation if profiling shows it is necessary.
+ *
+ * M7 note: when persistence is added, `tailoringId` will be a non-null UUID
+ * and `pdfBase64` may be replaced by a short-lived signed Supabase Storage
+ * URL (`pdfUrl`). The frontend should guard on `tailoringId !== null` before
+ * treating the PDF as persisted.
+ *
+ * The frontend renders via react-pdf (never a redirect — D3).
+ */
+export type TailorApiResponse =
+  | {
+      ok: true;
+      tailoringId: string | null; // null in M5; non-null UUID after M7 persistence
+      pdfBase64: string;          // base64-encoded PDF bytes (starts with "JVBE...")
+      keywords: string[];
+    }
+  | {
+      ok: false;
+      error: string; // human-readable, never a raw compiler trace or log
+    };
+
+/**
+ * HistoryApiResponse — shape of the JSON envelope from GET /api/history.
+ */
+export type HistoryApiResponse =
+  | {
+      ok: true;
+      tailorings: Pick<
+        TailoringRow,
+        "id" | "created_at" | "jd_snippet" | "keywords" | "pdf_path"
+      >[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };

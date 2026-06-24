@@ -1,0 +1,64 @@
+%-------------------------
+% Plain itemize-based resume (fixture for M3 round-trip tests)
+%-------------------------
+
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage[empty]{fullpage}
+\usepackage{enumitem}
+\usepackage[pdftex]{hyperref}
+
+\raggedbottom
+\raggedright
+
+%-------------------------------------------
+\begin{document}
+
+%----------HEADING-----------------
+\begin{center}
+  {\large \textbf{Jane Smith}}\\
+  Boston, MA \textbar{} jane@example.com \textbar{} (617) 555-0100
+\end{center}
+
+%-----------EDUCATION-----------------
+\section*{Education}
+\textbf{Massachusetts Institute of Technology} \hfill Cambridge, MA \\
+B.S. Computer Science \hfill Sep 2020 -- Jun 2024
+
+%-----------EXPERIENCE-----------------
+\section*{Experience}
+
+\textbf{Acme Corp} \hfill Remote \\
+\textit{Backend Engineer} \hfill Jan 2024 -- Present
+\begin{itemize}[leftmargin=*]
+  \item Designed and shipped a distributed task queue handling 50k jobs per day with sub-second latency.
+  \item Refactored the authentication service to use short-lived JWTs, reducing token misuse incidents by 80\%.
+  \item Mentored two junior engineers through weekly code reviews and architecture discussions.
+\end{itemize}
+
+\textbf{Widgets Inc} \hfill New York, NY \\
+\textit{Software Engineer Intern} \hfill Jun 2023 -- Aug 2023
+\begin{itemize}[leftmargin=*]
+  \item Built a \textbf{React} dashboard for real-time monitoring of warehouse inventory levels.
+  \item Wrote integration tests covering the critical-path checkout flow, catching 3 production-blocking bugs before release.
+\end{itemize}
+
+%-----------PROJECTS-----------------
+\section*{Projects}
+
+\textbf{OpenGraph Previewer}
+\begin{itemize}[leftmargin=*]
+  \item Created a CLI tool that fetches and renders Open Graph metadata from any URL using \textbf{Node.js} and \textbf{Puppeteer}.
+  \item Published the package to npm; reached 1\,000 weekly downloads within a month of release.
+\end{itemize}
+
+%-----------SKILLS-----------------
+\section*{Skills}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Languages:} Go, TypeScript, Python, Rust
+  \item \textbf{Databases:} PostgreSQL, Redis, MongoDB
+  \item \textbf{Tools:} Docker, Kubernetes, Terraform, GitHub Actions
+\end{itemize}
+
+%-------------------------------------------
+\end{document}

@@ -1,0 +1,51 @@
+%-------------------------
+% moderncv-style resume (fixture for M3 round-trip tests)
+% Uses \cventry and \cvitem commands typical of the moderncv class.
+%-------------------------
+
+\documentclass[11pt,a4paper,sans]{moderncv}
+\moderncvstyle{classic}
+\moderncvcolor{blue}
+
+\usepackage[scale=0.75]{geometry}
+
+%-------------------------------------------
+\begin{document}
+
+\firstname{Alex}
+\familyname{Johnson}
+\address{123 Main Street}{San Francisco, CA 94105}
+\email{alex.johnson@example.com}
+\phone{(415) 555-0199}
+
+\makecvtitle
+
+\section{Education}
+\cventry{2018--2022}{Bachelor of Science in Electrical Engineering}{Stanford University}{Stanford, CA}{}{}
+
+\section{Experience}
+\cventry{2022--Present}{Senior Software Engineer}{TechCorp Solutions}{San Francisco, CA}{}{
+  \begin{itemize}
+    \item Led the migration of a monolithic Rails application to a \textbf{microservices architecture} on Kubernetes, improving deploy frequency from monthly to daily.
+    \item Reduced p99 API latency by 40\% by introducing an in-process \textbf{LRU cache} and query batching in the GraphQL resolver layer.
+    \item Drove adoption of \textbf{OpenTelemetry} across 12 services, cutting mean time to detect production incidents by half.
+  \end{itemize}
+}
+
+\cventry{2020--2022}{Software Engineering Intern}{StartupXYZ}{Remote}{}{
+  \begin{itemize}
+    \item Implemented a rule-based recommendation engine that increased user click-through rates by 22\%.
+    \item Automated the nightly data pipeline with \textbf{Apache Airflow}, eliminating 10 hours of manual data-wrangling per week.
+  \end{itemize}
+}
+
+\section{Projects}
+\cvitem{DistCache}{Built a distributed in-memory cache in \textbf{Go} using consistent hashing and a Raft-based replication protocol.}
+\cvitem{MLFlow Exporter}{Wrote a Prometheus exporter for \textbf{MLflow} experiment metrics, enabling real-time model performance dashboards.}
+
+\section{Skills}
+\cvitem{Languages}{Go, Python, TypeScript, Rust, SQL}
+\cvitem{Infrastructure}{Kubernetes, Terraform, AWS (ECS, RDS, S3, CloudWatch), GCP}
+\cvitem{Observability}{OpenTelemetry, Prometheus, Grafana, Datadog}
+
+\end{document}

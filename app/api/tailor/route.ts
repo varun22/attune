@@ -1,0 +1,521 @@
+/**
+ * app/api/tailor/route.ts — Orchestration route: resume + JD → tailored PDF.
+ *
+ * ## Pipeline (in order)
+ *
+ *  1. Authenticate the user via the Supabase server client. Unauthenticated
+ *     requests are rejected with 401 before any resume content is read.
+ *  2. Parse and zod-validate the JSON request body. Malformed or oversized
+ *     payloads return a clear 4xx. Resume/JD content is NEVER logged.
+ *  3. `getJobDescription()` — cleans and caps the JD text (v2 URL seam).
+ *  4. `extractSpans()` — pull natural-language text spans out of the LaTeX
+ *     source (D1 span-substitution path).
+ *     If the document yields no clean spans (`usedFallback: true`), route to
+ *     the tier-2 full-document path instead.
+ *  5. `tailorResume()` via the TailorProvider seam — encode/decode is internal
+ *     to the provider layer (structural invariant §5.1).
+ *  6. `reassemble()` — splice rewritten spans back into the original source at
+ *     their exact character positions (or use the tier-2 full body directly).
+ *  7. `compile()` — send the rebuilt LaTeX to the compile service. On compile
+ *     failure a clean typed error is returned (no raw trace). The M6 repair
+ *     loop will hook into this step; for M5 we surface a single clean failure.
+ *  8. Return the PDF bytes as a base64-encoded string in a JSON envelope,
+ *     together with the extracted keywords. See TailorApiResponse in lib/types.ts
+ *     for the full shape rationale.
+ *
+ * ## Privacy invariants (CLAUDE.md — enforced here)
+ *
+ * - Resume LaTeX and JD text are NEVER written to logs, console output,
+ *   response error messages, or query strings.
+ * - Only metadata is logged: request method, content lengths, status codes,
+ *   and error categories (not error messages containing user content).
+ *
+ * ## Injectability (for tests)
+ *
+ * The route accepts optional dependency-injection overrides via module-level
+ * factory functions. Tests can call `POST` directly after setting the overrides
+ * via `setTestOverrides()` and `clearTestOverrides()`. Production callers use
+ * the default path (env-driven provider + real compile client config).
+ *
+ * @module app/api/tailor/route
+ */
+
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getJobDescription } from "@/lib/jd/getJobDescription";
+import { extractSpans } from "@/lib/latex/split";
+import { reassemble } from "@/lib/latex/reassemble";
+import { compile } from "@/lib/compile/client";
+import type { TailorProvider, TailorApiResponse, CompileResult } from "@/lib/types";
+import { getTestOverrides } from "@/lib/tailor/route-overrides";
+import { SentinelIntegrityError } from "@/lib/latex/encode";
+import { sanitizeRewrite } from "@/lib/latex/sanitize";
+
+// ---------------------------------------------------------------------------
+// Input validation schema
+// ---------------------------------------------------------------------------
+
+/**
+ * MAX_LATEX_CHARS — hard ceiling for the LaTeX resume source.
+ *
+ * A typical LaTeX resume is 5–15 KB. 200 KB (≈ 200 000 chars) is a generous
+ * ceiling that blocks obviously oversized payloads while accepting any
+ * reasonable resume.
+ */
+const MAX_LATEX_CHARS = 200_000;
+
+/**
+ * MAX_JD_CHARS — hard ceiling for the raw JD text before cleaning/capping.
+ *
+ * After getJobDescription() the text is further capped at JD_CHAR_CAP (6000).
+ * This ceiling gates the raw input before any processing.
+ */
+const MAX_JD_CHARS = 50_000;
+
+const requestSchema = z.object({
+  latex: z
+    .string()
+    .min(1, "latex is required")
+    .max(MAX_LATEX_CHARS, `latex must be at most ${MAX_LATEX_CHARS} characters`),
+  jd: z
+    .string()
+    .min(1, "jd is required")
+    .max(MAX_JD_CHARS, `jd must be at most ${MAX_JD_CHARS} characters`),
+});
+
+// ---------------------------------------------------------------------------
+// Provider resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * resolveProvider — return the TailorProvider to use for this request.
+ *
+ * Selection order:
+ *   1. Injected test override (highest priority — deterministic in tests).
+ *   2. GeminiTailorProvider when GEMINI_API_KEY is present (production).
+ *   3. MockTailorProvider as the offline fallback (dev without a key).
+ *
+ * The dynamic import of GeminiTailorProvider is deferred so that:
+ *   - Tests that inject a mock never load the Gemini SDK.
+ *   - The module can be imported without triggering env validation.
+ */
+async function resolveProvider(): Promise<TailorProvider> {
+  const overrides = getTestOverrides();
+  if (overrides?.provider) return overrides.provider;
+
+  // Prefer real Gemini when the key is available.
+  if (process.env.GEMINI_API_KEY) {
+    const { GeminiTailorProvider } = await import(
+      "@/lib/tailor/gemini"
+    );
+    return new GeminiTailorProvider();
+  }
+
+  // Offline fallback — exercises the real encode/parse pipeline.
+  const { MockTailorProvider } = await import("@/lib/tailor/provider");
+  return new MockTailorProvider();
+}
+
+// ---------------------------------------------------------------------------
+// POST handler
+// ---------------------------------------------------------------------------
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  // -------------------------------------------------------------------------
+  // Step 1: Authenticate
+  // -------------------------------------------------------------------------
+
+  // We authenticate via the Supabase server client which reads session cookies.
+  // The createSupabaseServerClient() call reads from lib/env at module load of
+  // server.ts, but the actual network call is deferred until getUser().
+  //
+  // We gate authentication BEFORE reading the body so that unauthenticated
+  // callers never cause the server to process resume content.
+  // _userId will be used in M7 for DB row insertion (tailorings table, user_id column).
+  // Declared here so the auth gate pattern is clear and M7 only needs to remove
+  // the leading underscore and add the insert call.
+  let _userId: string;
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+    if (error || !user) {
+      return NextResponse.json(
+        { ok: false, error: "Authentication required." } satisfies TailorApiResponse,
+        { status: 401 },
+      );
+    }
+    _userId = user.id;
+  } catch {
+    // Infrastructure failure (Supabase unreachable, env not set, etc.).
+    // Do NOT include the error message — it might contain env details.
+    return NextResponse.json(
+      { ok: false, error: "Authentication service unavailable." } satisfies TailorApiResponse,
+      { status: 503 },
+    );
+  }
+
+  // Suppress TS unused-variable warnings until M7 adds the DB insert.
+  void _userId;
+
+  // -------------------------------------------------------------------------
+  // Step 2: Parse and validate the request body
+  // -------------------------------------------------------------------------
+
+  let latex: string;
+  let jd: string;
+
+  try {
+    // We parse raw JSON ourselves (not request.formData) because the body is
+    // a JSON object, not a multipart upload. Next.js does not auto-parse POST
+    // bodies; we must consume the stream once.
+    const raw: unknown = await request.json();
+    const parsed = requestSchema.safeParse(raw);
+    if (!parsed.success) {
+      const messages = parsed.error.issues
+        .map((i) => i.message)
+        .join("; ");
+      return NextResponse.json(
+        {
+          ok: false,
+          // Validation messages are safe to surface — they describe field
+          // constraints, not resume content.
+          error: `Invalid request: ${messages}`,
+        } satisfies TailorApiResponse,
+        { status: 422 },
+      );
+    }
+    latex = parsed.data.latex;
+    jd = parsed.data.jd;
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Request body must be valid JSON with latex and jd fields." } satisfies TailorApiResponse,
+      { status: 400 },
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 3: Get / clean the job description
+  // -------------------------------------------------------------------------
+
+  let cleanedJd: string;
+  try {
+    cleanedJd = await getJobDescription({ type: "text", content: jd });
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Failed to process job description." } satisfies TailorApiResponse,
+      { status: 422 },
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 4: Extract spans (D1 span-substitution path)
+  // -------------------------------------------------------------------------
+
+  const { spans, usedFallback } = extractSpans(latex);
+
+  // -------------------------------------------------------------------------
+  // Step 5: Tailor via the provider seam
+  //
+  // M6 Part B — Bounded sentinel-integrity retry loop (≤2 retries).
+  //
+  // When the provider throws SentinelIntegrityError (orphaned ⟦ in model
+  // output), we retry the ENTIRE tailorResume call. This is a SEPARATE loop
+  // from the compile repair loop in Step 7 — they are independently bounded so
+  // they do not multiply (max total model calls = 3 tailor × 3 compile = 9,
+  // but in practice exhaustion of either loop stops the other).
+  // -------------------------------------------------------------------------
+
+  let provider: TailorProvider;
+  try {
+    provider = await resolveProvider();
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Tailoring service unavailable." } satisfies TailorApiResponse,
+      { status: 503 },
+    );
+  }
+
+  // resumeSpans built once here so the repair loop can reference them.
+  const resumeSpans = !usedFallback
+    ? spans.map((s) => ({
+        id: s.id,
+        text: s.text,
+        byteOffset: s.start,
+        byteLength: s.end - s.start,
+      }))
+    : null;
+
+  // Initialized to satisfy TypeScript's definite-assignment analysis.
+  // Both are always set before use: `break` exits the while loop only after
+  // a successful tailor call that sets both variables.
+  let tailoredLatex = "";
+  let keywords: string[] = [];
+
+  // MAX_SENTINEL_RETRIES: maximum number of tailor re-attempts after a
+  // SentinelIntegrityError. The initial call is attempt 0; this allows 2 more.
+  const MAX_SENTINEL_RETRIES = 2;
+  let sentinelAttempt = 0;
+
+  while (true) {
+    try {
+      if (usedFallback) {
+        // Tier-2 path: no clean spans found — send the full document body.
+        const output = await provider.tailorResume({
+          resumeBody: latex,
+          jobDescription: cleanedJd,
+        });
+        tailoredLatex = output.rewritten["body"] ?? latex;
+        keywords = output.keywords;
+      } else {
+        // Primary path: span substitution. resumeSpans is non-null whenever
+        // usedFallback is false (built at line 242), but TS can't correlate the
+        // two variables, so narrow explicitly.
+        if (resumeSpans === null) {
+          // Unreachable: resumeSpans is null iff usedFallback is true.
+          throw new Error("Internal error: missing spans on the non-fallback path.");
+        }
+        const output = await provider.tailorResume({
+          resumeSpans,
+          jobDescription: cleanedJd,
+        });
+        // Step 5b: Sanitize — escape bare LaTeX specials the model may have
+        // introduced (e.g. a bare `&` from a JD phrase like "R&D") and validate
+        // brace balance + no invented commands. A span that fails validation falls
+        // back silently to the original text so the document always compiles.
+        // This is a DETERMINISTIC layer that runs before reassemble; it reduces
+        // how often the compile repair loop is needed.
+        const sanitizedRewritten: Record<string, string> = {};
+        for (const span of resumeSpans) {
+          const rewrittenText = output.rewritten[span.id];
+          if (rewrittenText !== undefined) {
+            sanitizedRewritten[span.id] = sanitizeRewrite(span.text, rewrittenText);
+          }
+        }
+        // Step 6: Reassemble — splice sanitized rewritten spans back into the original source.
+        tailoredLatex = reassemble(latex, spans, sanitizedRewritten);
+        keywords = output.keywords;
+      }
+      // Successful tailor — exit the sentinel retry loop.
+      break;
+    } catch (err) {
+      if (err instanceof SentinelIntegrityError && sentinelAttempt < MAX_SENTINEL_RETRIES) {
+        // Orphaned sentinel — transient model corruption. Log category only
+        // (no resume content). Retry.
+        sentinelAttempt++;
+        console.error(
+          `[tailor] SentinelIntegrityError on tailor attempt ${sentinelAttempt} — retrying (${MAX_SENTINEL_RETRIES - sentinelAttempt} left)`,
+        );
+        continue;
+      }
+      if (err instanceof SentinelIntegrityError) {
+        // Exhausted sentinel retries.
+        console.error(
+          `[tailor] SentinelIntegrityError exhausted ${MAX_SENTINEL_RETRIES} retries — giving up`,
+        );
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              "Tailoring failed due to a repeated encoding error. Please try again.",
+          } satisfies TailorApiResponse,
+          { status: 500 },
+        );
+      }
+      // Some other error from the provider — log category only, no content.
+      const category = err instanceof Error ? err.constructor.name : "UnknownError";
+      console.error(`[tailor] tailorResume failed: ${category}`);
+      return NextResponse.json(
+        { ok: false, error: "Tailoring failed. Please try again." } satisfies TailorApiResponse,
+        { status: 500 },
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 7: Compile (with M6 bounded repair loop)
+  //
+  // On a 422 compile failure we ask the provider to repair the LaTeX and
+  // recompile. Maximum 2 repair attempts (so at most 3 compiles total:
+  // initial + 2 repairs). Structural encoding (§5.1) is enforced inside the
+  // provider's repairLatex method — the route only calls it.
+  //
+  // The compile repair loop is INDEPENDENT of the sentinel retry loop above.
+  // They share no state and are each bounded separately so they cannot
+  // multiply beyond their individual caps.
+  //
+  // Privacy: compileResult.log is forwarded to the provider for model context
+  // only. It is NEVER console.logged or included in the HTTP response.
+  // -------------------------------------------------------------------------
+
+  const overrides = getTestOverrides();
+  const compileFn = overrides?.compileFn;
+  const compileConfig = overrides?.compileConfig;
+
+  /**
+   * runCompile — run a single compile attempt.
+   * Uses the injected compileFn (M6 tests) or the real compile() (production).
+   * THROWS on infrastructure errors; returns CompileResult on LaTeX errors.
+   */
+  async function runCompile(tex: string): Promise<CompileResult> {
+    if (compileFn) {
+      return compileFn(tex);
+    }
+    return compile(tex, compileConfig);
+  }
+
+  // Initial compile attempt.
+  let compileResult: CompileResult;
+  try {
+    compileResult = await runCompile(tailoredLatex);
+  } catch (err) {
+    const category = err instanceof Error ? err.constructor.name : "UnknownError";
+    console.error(`[tailor] compile() threw an infrastructure error: ${category}`);
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "The compile service is temporarily unavailable. Please try again.",
+      } satisfies TailorApiResponse,
+      { status: 503 },
+    );
+  }
+
+  // MAX_REPAIR_ATTEMPTS: maximum number of compile-repair cycles.
+  // Total compiles = 1 (initial) + MAX_REPAIR_ATTEMPTS (≤2).
+  const MAX_REPAIR_ATTEMPTS = 2;
+
+  if (!compileResult.ok) {
+    // Only attempt repair if the provider supports it.
+    if (typeof provider.repairLatex !== "function") {
+      console.error("[tailor] LaTeX compile failed, provider has no repairLatex (log omitted for privacy)");
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "The resume could not be compiled after tailoring. " +
+            "This may be caused by complex LaTeX that the tailoring pass altered. " +
+            "Please try again or simplify your resume's LaTeX.",
+        } satisfies TailorApiResponse,
+        { status: 422 },
+      );
+    }
+
+    let repairAttempt = 0;
+
+    while (!compileResult.ok && repairAttempt < MAX_REPAIR_ATTEMPTS) {
+      repairAttempt++;
+      console.error(
+        `[tailor] LaTeX compile failed — repair attempt ${repairAttempt}/${MAX_REPAIR_ATTEMPTS} (log omitted for privacy)`,
+      );
+
+      // Prepare repair input. The compile log is safe to send to the model
+      // (same trust boundary as the resume) but must never be logged here.
+      let repairOutput;
+      try {
+        repairOutput = await provider.repairLatex({
+          compileLog: compileResult.log, // forwarded to model only — not logged
+          failedLatex: tailoredLatex,
+          path: usedFallback ? "body" : "span",
+          originalSpans: resumeSpans ?? undefined,
+          jobDescription: cleanedJd,
+        });
+      } catch (repairErr) {
+        // Repair provider call failed (parse error, sentinel error, etc.).
+        // Log category only; don't expose internals.
+        const category =
+          repairErr instanceof Error ? repairErr.constructor.name : "UnknownError";
+        console.error(`[tailor] repairLatex attempt ${repairAttempt} failed: ${category}`);
+        // Break out of repair loop — we'll surface the exhaustion error below.
+        break;
+      }
+
+      // Rebuild the tailored LaTeX from the repair output.
+      if (usedFallback) {
+        tailoredLatex = repairOutput.rewritten["body"] ?? tailoredLatex;
+      } else {
+        // Apply the same sanitization to repaired span rewrites so a repair
+        // attempt that re-introduces bare specials is also deterministically
+        // fixed before reassembly.
+        const sanitizedRepairRewritten: Record<string, string> = {};
+        if (resumeSpans !== null) {
+          for (const span of resumeSpans) {
+            const rewrittenText = repairOutput.rewritten[span.id];
+            if (rewrittenText !== undefined) {
+              sanitizedRepairRewritten[span.id] = sanitizeRewrite(span.text, rewrittenText);
+            }
+          }
+        }
+        tailoredLatex = reassemble(latex, spans, sanitizedRepairRewritten);
+      }
+
+      // Recompile with the repaired LaTeX.
+      try {
+        compileResult = await runCompile(tailoredLatex);
+      } catch (infraErr) {
+        // Infrastructure error during repair compile — stop the loop.
+        const category =
+          infraErr instanceof Error ? infraErr.constructor.name : "UnknownError";
+        console.error(
+          `[tailor] compile() threw during repair attempt ${repairAttempt}: ${category}`,
+        );
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "The compile service is temporarily unavailable. Please try again.",
+          } satisfies TailorApiResponse,
+          { status: 503 },
+        );
+      }
+    }
+
+    // If still failing after all repair attempts, surface a clean error.
+    if (!compileResult.ok) {
+      console.error(
+        `[tailor] LaTeX compile still failing after ${repairAttempt} repair attempt(s) (log omitted for privacy)`,
+      );
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "The resume could not be compiled after tailoring. " +
+            "This may be caused by complex LaTeX that the tailoring pass altered. " +
+            "Please try again or simplify your resume's LaTeX.",
+        } satisfies TailorApiResponse,
+        { status: 422 },
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 8: Return PDF as base64 JSON envelope
+  // -------------------------------------------------------------------------
+
+  // After the repair loop above, all !ok paths have returned. If we reach here
+  // compileResult.ok is true. We guard explicitly to help TypeScript's narrowing
+  // (it cannot always narrow through while-loop reassignments).
+  if (!compileResult.ok) {
+    // Unreachable: all !ok exits are covered above. Defensive guard for TS.
+    console.error("[tailor] BUG: reached Step 8 with !compileResult.ok");
+    return NextResponse.json(
+      { ok: false, error: "An unexpected error occurred. Please try again." } satisfies TailorApiResponse,
+      { status: 500 },
+    );
+  }
+
+  // Encode the raw PDF bytes as base64. Buffer is available in the Node.js
+  // runtime used by Next.js API routes.
+  const pdfBase64 = Buffer.from(compileResult.pdfBytes).toString("base64");
+
+  return NextResponse.json(
+    {
+      ok: true,
+      tailoringId: null, // M7 will fill this in when persistence is added
+      pdfBase64,
+      keywords,
+    } satisfies TailorApiResponse,
+    { status: 200 },
+  );
+}

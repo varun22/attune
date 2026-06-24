@@ -1,0 +1,170 @@
+%-------------------------
+% Resume in LaTeX
+% Based on Sourabh Bajaj template (MIT License)
+%-------------------------
+
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{tabularx}
+\usepackage{multicol}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Margins
+\addtolength{\oddsidemargin}{-0.375in}
+\addtolength{\evensidemargin}{-0.375in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1.0in}
+
+\urlstyle{same}
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0in}
+
+% Section formatting
+\titleformat{\section}{
+  \vspace{-4pt}\scshape\raggedright\large
+}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+
+% Custom commands
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-1pt}\item
+  \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+    \textbf{#1} & #2 \\
+    \textit{\small#3} & \textit{\small #4} \\
+  \end{tabular*}\vspace{-7pt}
+}
+\newcommand{\resumeSubItem}[1]{\item\small{#1}\vspace{-2pt}}
+
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=*]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=*,topsep=0pt,itemsep=-2pt]}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-6pt}}
+
+\renewcommand{\labelitemii}{$\circ$}
+
+%-------------------------------------------
+%%%%%%  CV STARTS HERE  %%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{document}
+
+%----------HEADING-----------------
+\begin{center}
+    {\LARGE \textbf{Your Name}}\\[4pt]
+    City, State \textbar{} (XXX) XXX-XXXX \textbar{}
+    \href{https://yourwebsite.com}{yourwebsite.com} \textbar{}
+    \href{https://www.linkedin.com/in/yourprofile}{linkedin.com/in/yourprofile} \textbar{}
+    \href{https://github.com/yourusername}{github.com/yourusername} \\[3pt]
+    \href{mailto:youremail@gmail.com}{youremail@gmail.com}
+\end{center}
+
+%-----------EDUCATION-----------------
+\section{Education}
+  \resumeSubHeadingListStart
+    \resumeSubheading
+      {University Name}{City, State}
+      {Degree, Minor \textbar{} GPA: X.X}{Month Year -- Month Year}
+  \resumeSubHeadingListEnd
+
+%-----------EXPERIENCE-----------------
+\section{Experience}
+  \resumeSubHeadingListStart
+
+    \resumeSubheading
+      {CodeLab @ UC Davis \textbar{} Reddit Developer Platform}{Remote}
+      {Software Engineer}{Oct 2025 -- Jan 2026}
+      \resumeItemListStart
+        \resumeSubItem{Built a voting and polling app on the \textbf{Reddit Developer Platform} in \textbf{TypeScript} for an internal Reddit team, aimed at driving engagement in large sports communities.}
+        \resumeSubItem{Implemented the backend for poll creation, vote tallying, and live state synchronization across many concurrent users.}
+        \resumeSubItem{Integrated external sports-data APIs to automate ingestion and power real-time matchup voting.}
+        \resumeSubItem{Built the interactive post UI on Reddit's Devvit framework and persisted vote state server-side to keep results consistent across users and sessions.}
+      \resumeItemListEnd
+
+    \resumeSubheading
+      {Solidigm}{Remote}
+      {Technical Project Manager (Contract)}{Apr 2025 -- Jun 2025}
+      \resumeItemListStart
+        \resumeSubItem{Led a small team building an internal AI tool that extracted and structured \textbf{metadata} from unstructured engineering documents using an \textbf{NLP pipeline}.}
+        \resumeSubItem{Drove \textbf{vector database} integration for \textbf{semantic search} over that data, cutting retrieval time roughly 4x.}
+        \resumeSubItem{Built \textbf{evaluation pipelines} for the NLP classification models and improved precision by about 50\%.}
+        \resumeSubItem{Benchmarked extraction approaches against a labeled test set to select the production model, tracking precision and recall across document types.}
+      \resumeItemListEnd
+
+    \resumeSubheading
+      {CodeLab @ UC Davis \textbar{} Circle}{Remote}
+      {Software Engineer}{Jan 2025 -- Apr 2025}
+      \resumeItemListStart
+        \resumeSubItem{Built a smart-contract app demonstrating metered AI billing with \textbf{Circle APIs} and \textbf{USDC payments}.}
+        \resumeSubItem{Wrote and deployed \textbf{Solidity} contracts that automated usage-based billing.}
+        \resumeSubItem{Integrated external AI inference for on-chain image-to-video generation.}
+        \resumeSubItem{Deployed and tested the contracts on a testnet and wired the metered-billing flow into a working demo frontend.}
+      \resumeItemListEnd
+
+    \resumeSubheading
+      {Ace Infoway}{India}
+      {Software Engineer Intern}{Jun 2024 -- Aug 2024}
+      \resumeItemListStart
+        \resumeSubItem{Built an admin-facing logistics platform with \textbf{Next.js, NestJS, MySQL, and AWS S3}.}
+        \resumeSubItem{Reworked API methods to speed up data retrieval, cutting call times by \textbf{65\%}.}
+        \resumeSubItem{Rebuilt the client website on a current stack, improving page load performance.}
+      \resumeItemListEnd
+
+  \resumeSubHeadingListEnd
+
+%-----------PROJECTS-----------------
+\section{Projects}
+  \resumeSubHeadingListStart
+
+    \resumeSubheading
+      {EltaAI}{}
+      {Contract Work}{Jul 2025 -- Sep 2025}
+      \resumeItemListStart
+        \resumeSubItem{Built a Flutter app on \textbf{AWS Amplify Gen2} with \textbf{DynamoDB DataStore} and \textbf{GoRouter} for authenticated flows and real-time sync.}
+        \resumeSubItem{Added serverless emergency-contact workflows with \textbf{AWS Lambda, SES, and SNS} for email/SMS invites, rejection handling, and status tracking.}
+        \resumeSubItem{Modeled the data layer in \textbf{DynamoDB} with Amplify DataStore for offline-first sync and conflict handling across devices.}
+      \resumeItemListEnd
+
+    \resumeSubheading
+      {Emo-Stocks}{}
+      {Team Project}{Jan 2025 -- Mar 2025}
+      \resumeItemListStart
+        \resumeSubItem{Built a stock-prediction model combining news sentiment with historical pricing using a \textbf{PyTorch LSTM}, reaching normalized MSE \textless{} 0.05.}
+        \resumeSubItem{Built the data pipeline that scored financial news for sentiment and aligned it with historical price features as model inputs.}
+      \resumeItemListEnd
+
+  \resumeSubHeadingListEnd
+
+%-----------TECHNICAL SKILLS-----------------
+\section{Technical Skills}
+  \begin{itemize}[leftmargin=*,topsep=2pt,itemsep=0pt,parsep=0pt]
+    \item{\small
+      \textbf{Languages:} Python, TypeScript, JavaScript, C++, C, Java, SQL, Dart, Go
+    }
+    \item{\small
+      \textbf{AI \& ML:} LLM APIs, Vector Databases, Embeddings, NLP evaluation pipelines, PyTorch
+    }
+    \item{\small
+      \textbf{Frameworks \& Web:} React, Next.js, NestJS, Node.js, React Native, Flutter, GraphQL, Tailwind
+    }
+    \item{\small
+      \textbf{Cloud \& Data:} AWS (Amplify, Lambda, S3, SES, SNS, Cognito, DynamoDB), PostgreSQL, MySQL, MongoDB, Firebase, Supabase
+    }
+    \item{\small
+      \textbf{Tools:} Git, REST APIs, JIRA
+    }
+  \end{itemize}
+
+%-------------------------------------------
+\end{document}
