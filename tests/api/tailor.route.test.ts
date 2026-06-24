@@ -69,6 +69,27 @@ vi.mock("@/lib/supabase/server", () => ({
         error: mockAuthState.error,
       })),
     },
+    // M7: persistence calls — return benign failures so the route degrades
+    // gracefully (tailoringId: null) without blocking the PDF response.
+    from: vi.fn().mockReturnValue({
+      // resolveDisplayName count query
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({ count: 0, error: null }),
+        single: vi.fn().mockResolvedValue({ data: null, error: { code: "MOCK", message: "mock" } }),
+      }),
+      insert: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          single: vi.fn().mockResolvedValue({ data: null, error: { code: "MOCK", message: "mock" } }),
+        }),
+      }),
+    }),
+    storage: {
+      from: vi.fn().mockReturnValue({
+        // upload returns an error so persist degrades gracefully
+        upload: vi.fn().mockResolvedValue({ error: { message: "mock storage unavailable" } }),
+        remove: vi.fn().mockResolvedValue({ error: null }),
+      }),
+    },
   })),
 }));
 
@@ -364,12 +385,43 @@ describe("POST /api/tailor — happy path (span substitution)", () => {
     }
   });
 
-  it("tailoringId is null before M7 persistence", async () => {
+  it("tailoringId is null when persistence is unavailable (graceful degrade)", async () => {
+    // The mock Supabase client returns errors for storage/DB calls so persistence
+    // fails; the route should still return a PDF and tailoringId: null.
     const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD });
     const res = await POST(req);
     const body = (await res.json()) as TailorApiResponse;
     if (body.ok) {
       expect(body.tailoringId).toBeNull();
+    }
+  });
+
+  it("response includes a resolved name field", async () => {
+    const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD });
+    const res = await POST(req);
+    const body = (await res.json()) as TailorApiResponse;
+    if (body.ok) {
+      expect(typeof body.name).toBe("string");
+      expect(body.name.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("response uses user-supplied name when provided", async () => {
+    const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD, name: "My Custom Resume" });
+    const res = await POST(req);
+    const body = (await res.json()) as TailorApiResponse;
+    if (body.ok) {
+      expect(body.name).toBe("My Custom Resume");
+    }
+  });
+
+  it("response defaults to Resume N when name is blank", async () => {
+    const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD, name: "" });
+    const res = await POST(req);
+    const body = (await res.json()) as TailorApiResponse;
+    if (body.ok) {
+      // count=0 → "Resume 1"
+      expect(body.name).toBe("Resume 1");
     }
   });
 

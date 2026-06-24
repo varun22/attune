@@ -13,6 +13,7 @@
 /**
  * TailoringRow — the shape of a row in the `tailorings` Postgres table.
  * `id`, `user_id`, `created_at` are set by the DB.
+ * `name` is a user-facing display name (default "Resume N" when blank).
  * `pdf_path` is a Supabase Storage object path.
  * `keywords` is stored as jsonb (string array).
  * `jd_snippet` is a short excerpt for display in history; never the full JD.
@@ -23,6 +24,7 @@ export interface TailoringRow {
   id: string;
   user_id: string;
   created_at: string; // ISO-8601 timestamp
+  name: string; // display name; default "Resume N" (N = per-user count + 1)
   jd_snippet: string; // ≤200 chars, display only — no full JD content stored
   keywords: string[]; // extracted keywords from the JD / tailoring pass
   pdf_path: string; // supabase storage path, e.g. "{user_id}/{tailoring_id}.pdf"
@@ -35,6 +37,28 @@ export interface TailoringRow {
  * creating a new row (DB generates `id`, `created_at`).
  */
 export type TailoringRowInsert = Omit<TailoringRow, "id" | "created_at">;
+
+// ---------------------------------------------------------------------------
+// M7: Base resume library (D7 §8.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * BaseResumeRow — the shape of a row in the `base_resumes` Postgres table.
+ * A user may have at most 5 base resumes. The limit is enforced in the API
+ * layer (lib/db/tailorings.ts) AND at the DB level via a trigger.
+ */
+export interface BaseResumeRow {
+  id: string;
+  user_id: string;
+  name: string;
+  latex: string;
+  created_at: string; // ISO-8601 timestamp
+}
+
+/**
+ * BaseResumeRowInsert — the subset callers provide when creating a new row.
+ */
+export type BaseResumeRowInsert = Omit<BaseResumeRow, "id" | "created_at">;
 
 // ---------------------------------------------------------------------------
 // M3: Resume splitting (D1 span-substitution mechanism)
@@ -253,13 +277,16 @@ export type GetJobDescriptionInput =
  *
  * `latex`  — the full LaTeX source of the user's resume.
  * `jd`     — the raw job description text (v1: text-only; v2 will add URL).
+ * `name`   — optional display name for this tailoring. When blank or absent
+ *            the route defaults to "Resume N" where N = per-user count + 1.
  *
- * Both fields are validated server-side with zod before use. Neither is ever
- * written to logs, URLs, query strings, or analytics (privacy invariant).
+ * All fields are validated server-side with zod before use. Neither latex nor
+ * jd is ever written to logs, URLs, query strings, or analytics (privacy).
  */
 export interface TailorApiRequest {
   latex: string;
   jd: string;
+  name?: string;
 }
 
 /**
@@ -296,7 +323,8 @@ export interface TailorApiRequest {
 export type TailorApiResponse =
   | {
       ok: true;
-      tailoringId: string | null; // null in M5; non-null UUID after M7 persistence
+      tailoringId: string | null; // null if persistence failed (graceful degrade); non-null UUID when persisted
+      name: string;               // resolved display name ("Resume N" or the user-supplied name)
       pdfBase64: string;          // base64-encoded PDF bytes (starts with "JVBE...")
       keywords: string[];
     }
@@ -307,16 +335,59 @@ export type TailorApiResponse =
 
 /**
  * HistoryApiResponse — shape of the JSON envelope from GET /api/history.
+ *
+ * Returns per-tailoring metadata needed for the history UI.
+ * Never includes `latex` or `source_latex` — those are large and privacy-sensitive.
+ * `pdf_path` is a Supabase Storage path (not a direct URL) — the client requests
+ * a signed URL server-side, never embeds the path in a query string.
  */
 export type HistoryApiResponse =
   | {
       ok: true;
       tailorings: Pick<
         TailoringRow,
-        "id" | "created_at" | "jd_snippet" | "keywords" | "pdf_path"
+        "id" | "name" | "created_at" | "jd_snippet" | "keywords" | "pdf_path"
       >[];
     }
   | {
       ok: false;
       error: string;
+    };
+
+// ---------------------------------------------------------------------------
+// Base-resume API (M7 §8.1 — write path + limit enforcement)
+// ---------------------------------------------------------------------------
+
+/**
+ * BaseResumeApiRequest — body for POST /api/base-resumes.
+ *
+ * `name`  — display name for this base resume (required, max 120 chars).
+ * `latex` — the full LaTeX source to store (required, max 200 000 chars).
+ *
+ * Both fields are validated server-side with zod. `latex` is never logged,
+ * URL-embedded, or echoed in error messages.
+ */
+export interface BaseResumeApiRequest {
+  name: string;
+  latex: string;
+}
+
+/**
+ * BaseResumeApiResponse — shape of the JSON envelope from POST /api/base-resumes.
+ *
+ * On success: the new row's `id` and `name`.
+ * On limit_exceeded: `ok: false` with a human-readable message and
+ *   `limitExceeded: true` so the client can show a specific UI state.
+ * On other error: `ok: false` with a generic message.
+ */
+export type BaseResumeApiResponse =
+  | {
+      ok: true;
+      id: string;
+      name: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      limitExceeded?: true; // present and true when the ≤5 limit was the cause
     };

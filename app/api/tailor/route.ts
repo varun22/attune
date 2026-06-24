@@ -51,6 +51,11 @@ import type { TailorProvider, TailorApiResponse, CompileResult } from "@/lib/typ
 import { getTestOverrides } from "@/lib/tailor/route-overrides";
 import { SentinelIntegrityError } from "@/lib/latex/encode";
 import { sanitizeRewrite } from "@/lib/latex/sanitize";
+import {
+  toJdSnippet,
+  resolveDisplayName,
+  insertTailoring,
+} from "@/lib/db/tailorings";
 
 // ---------------------------------------------------------------------------
 // Input validation schema
@@ -82,6 +87,12 @@ const requestSchema = z.object({
     .string()
     .min(1, "jd is required")
     .max(MAX_JD_CHARS, `jd must be at most ${MAX_JD_CHARS} characters`),
+  // Optional display name for this tailoring (max 120 chars).
+  // When absent or blank the route defaults to "Resume N".
+  name: z
+    .string()
+    .max(120, "name must be at most 120 characters")
+    .optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -132,23 +143,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   //
   // We gate authentication BEFORE reading the body so that unauthenticated
   // callers never cause the server to process resume content.
-  // _userId will be used in M7 for DB row insertion (tailorings table, user_id column).
-  // Declared here so the auth gate pattern is clear and M7 only needs to remove
-  // the leading underscore and add the insert call.
-  let _userId: string;
+  //
+  // `supabaseClient` is kept in scope so Step 8 (persistence) can reuse the
+  // same authenticated client without a second createSupabaseServerClient() call.
+  let userId: string;
+  let supabaseClient: Awaited<ReturnType<typeof createSupabaseServerClient>>;
   try {
-    const supabase = await createSupabaseServerClient();
+    supabaseClient = await createSupabaseServerClient();
     const {
       data: { user },
       error,
-    } = await supabase.auth.getUser();
+    } = await supabaseClient.auth.getUser();
     if (error || !user) {
       return NextResponse.json(
         { ok: false, error: "Authentication required." } satisfies TailorApiResponse,
         { status: 401 },
       );
     }
-    _userId = user.id;
+    userId = user.id;
   } catch {
     // Infrastructure failure (Supabase unreachable, env not set, etc.).
     // Do NOT include the error message — it might contain env details.
@@ -158,15 +170,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Suppress TS unused-variable warnings until M7 adds the DB insert.
-  void _userId;
-
   // -------------------------------------------------------------------------
   // Step 2: Parse and validate the request body
   // -------------------------------------------------------------------------
 
   let latex: string;
   let jd: string;
+  let requestedName: string | undefined;
 
   try {
     // We parse raw JSON ourselves (not request.formData) because the body is
@@ -190,6 +200,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     latex = parsed.data.latex;
     jd = parsed.data.jd;
+    requestedName = parsed.data.name;
   } catch {
     return NextResponse.json(
       { ok: false, error: "Request body must be valid JSON with latex and jd fields." } satisfies TailorApiResponse,
@@ -490,7 +501,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   // -------------------------------------------------------------------------
-  // Step 8: Return PDF as base64 JSON envelope
+  // Step 8: Persist PDF to Supabase Storage + insert tailorings row
+  //
+  // Persistence failure MUST NOT block returning the PDF to the user — the
+  // compile already succeeded. Degrade gracefully: log category, return
+  // tailoringId: null and the resolved name so the client still gets the PDF.
+  //
+  // Privacy: no resume/JD content is logged — only error codes/categories.
   // -------------------------------------------------------------------------
 
   // After the repair loop above, all !ok paths have returned. If we reach here
@@ -509,10 +526,71 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // runtime used by Next.js API routes.
   const pdfBase64 = Buffer.from(compileResult.pdfBytes).toString("base64");
 
+  // Resolve the display name (defaults to "Resume N" when requestedName is blank).
+  // This runs under the authenticated supabaseClient so the count is user-scoped.
+  const nameResult = await resolveDisplayName(supabaseClient, userId, requestedName);
+  const resolvedName = nameResult.name; // always set (falls back to "Resume 1" on error)
+
+  // Attempt to persist: upload PDF bytes to Storage, then insert the DB row.
+  // Both steps are wrapped in a single try-catch so a partial failure still
+  // returns the PDF. tailoringId remains null on any persistence error.
+  let tailoringId: string | null = null;
+
+  try {
+    // 8a. Upload the PDF to Supabase Storage.
+    // We need a preliminary tailoring ID to form the storage path. We generate
+    // a random UUID client-side for the path, then use it as the DB row id too.
+    const newId = crypto.randomUUID();
+    const storagePath = `${userId}/${newId}.pdf`;
+
+    const { error: uploadError } = await supabaseClient.storage
+      .from("pdfs")
+      .upload(storagePath, compileResult.pdfBytes, {
+        contentType: "application/pdf",
+        upsert: false,
+      });
+
+    if (uploadError) {
+      // Log a short category only — no raw storage error message content.
+      // `statusCode` is the HTTP status from the storage service (e.g. "404"
+      // for a missing bucket, "403" for a policy rejection).
+      const uploadCategory = uploadError.statusCode ?? uploadError.name ?? "upload_error";
+      console.error("[tailor] Storage upload failed:", uploadCategory);
+      // Fall through: tailoringId stays null, PDF still returned below.
+    } else {
+      // 8b. Insert the tailorings row only if the upload succeeded.
+      const snippet = toJdSnippet(cleanedJd);
+      const insertResult = await insertTailoring(supabaseClient, {
+        user_id: userId,
+        name: resolvedName,
+        jd_snippet: snippet,
+        keywords,
+        pdf_path: storagePath,
+        latex: tailoredLatex,
+        source_latex: latex,
+      });
+
+      if (insertResult.ok) {
+        tailoringId = insertResult.id;
+      } else {
+        // Insert failed — clean up the orphaned storage object so storage is
+        // not polluted with unreferenced files.
+        void supabaseClient.storage.from("pdfs").remove([storagePath]);
+        console.error("[tailor] Row insert failed after upload; orphan cleaned up");
+      }
+    }
+  } catch (persistErr) {
+    // Catch-all for unexpected errors in the persistence block.
+    const category = persistErr instanceof Error ? persistErr.constructor.name : "UnknownError";
+    console.error(`[tailor] Persistence block threw: ${category}`);
+    // tailoringId stays null — degrade gracefully.
+  }
+
   return NextResponse.json(
     {
       ok: true,
-      tailoringId: null, // M7 will fill this in when persistence is added
+      tailoringId,
+      name: resolvedName,
       pdfBase64,
       keywords,
     } satisfies TailorApiResponse,

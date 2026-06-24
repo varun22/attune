@@ -84,6 +84,25 @@ vi.mock("@/lib/supabase/server", () => ({
         error: mockAuthState.error,
       })),
     },
+    // M7: persistence calls — return benign failures so the route degrades
+    // gracefully (tailoringId: null) without blocking the PDF response.
+    from: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({ count: 0, error: null }),
+        single: vi.fn().mockResolvedValue({ data: null, error: { code: "MOCK", message: "mock" } }),
+      }),
+      insert: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          single: vi.fn().mockResolvedValue({ data: null, error: { code: "MOCK", message: "mock" } }),
+        }),
+      }),
+    }),
+    storage: {
+      from: vi.fn().mockReturnValue({
+        upload: vi.fn().mockResolvedValue({ error: { message: "mock storage unavailable" } }),
+        remove: vi.fn().mockResolvedValue({ error: null }),
+      }),
+    },
   })),
 }));
 

@@ -224,12 +224,15 @@ service scales to zero · UI has a distinct, intentional identity.
 
 ## 8. Next up — backlog (Varun 2026-06-24; PM routes; from D7)
 
-**Current state:** M1–M6 complete. The live pipeline produces a tailored, compiled
+**Current state:** M1–M7 complete. The live pipeline produces a tailored, compiled
 PDF; the preview uses the interim native browser viewer (react-pdf deferred — see the
-memory note). **M7 (history + storage on Supabase) is the next milestone — this is
-where Supabase work begins.** Supabase keys are in place.
+memory note). M7 added history + storage on Supabase: `tailorings` + `base_resumes`
+tables with RLS, `/api/history`, `/api/base-resumes` (≤5 enforced at API + DB trigger),
+naming defaults, and PDF persistence to Storage. **Migrations are written but NOT yet
+applied to the live DB — pending Varun (see §8.5).** Next up: M4 prompt refinements
+(§8.2) and the M5/M8 tailoring UI (§8.3). Supabase keys are in place.
 
-### 8.1 — M7 data & persistence (CODER) ← START HERE (Supabase)
+### 8.1 — M7 data & persistence (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Migrations: `tailorings` table per §3 + RLS (`user_id = auth.uid()`). Add a
   `name text` column for the tailoring's display name.
 - Naming: `/api/tailor` accepts an optional `name`; when blank, default to
@@ -292,3 +295,16 @@ where Supabase work begins.** Supabase keys are in place.
    candidate's existing skills in the resume's SKILLS section.
 3. **Home page** → folded into §8.4: public landing + behind-auth dashboard, dashboard
    first.
+
+### 8.5 — Pending Varun actions (live infra — gated, not done by agents)
+- **Apply M7 migrations to live Supabase** (irreversible-ish; agents do not run these):
+  1. `20260624000001_create_tailorings.sql` — `tailorings` table + RLS
+  2. `20260624000002_create_base_resumes.sql` — `base_resumes` table + ≤5 trigger + RLS
+  3. `20260624000003_storage_pdf_bucket.sql` — private `pdfs` Storage bucket + policies
+  Run via `supabase db push` (or `psql $DATABASE_URL`). If the project can't INSERT into
+  `storage.buckets` from a migration, create the `pdfs` bucket in the Dashboard (private)
+  and apply only the storage-policy section of migration 3. After applying, run the live
+  RLS isolation check (user A cannot read user B). **Until applied, /api/history and
+  /api/tailor persistence degrade gracefully (tailoringId stays null).**
+- Later (not now): compile-service redeploy for the M4 page-count contract change;
+  confirm prod env vars (`GEMINI_API_KEY`, `COMPILE_SERVICE_URL`/`_TOKEN`); Vercel deploy.
