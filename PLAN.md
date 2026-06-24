@@ -326,3 +326,17 @@ deploy) plus the §8.6 follow-ups. Supabase keys are in place.
   Non-breaking rollout (old/new clients both tolerate header presence/absence).
 - Later (not now): confirm prod env vars (`GEMINI_API_KEY`, `COMPILE_SERVICE_URL`/`_TOKEN`);
   Vercel deploy.
+
+### 8.6 — Known follow-ups (non-blocking; not gate failures)
+- **npm audit:** 2 MODERATE advisories from `postcss` (<8.5.10) transitive via `next`.
+  No high/critical. The only fix is a breaking `next` downgrade — left in place; revisit
+  on a future `next` minor bump. Do NOT run `npm audit fix --force`.
+- **react-pdf deferred:** PDF preview still uses the interim native iframe viewer; the
+  react-pdf/pdfjs-dist webpack crash is the deferred cleanup (see the auto-memory note).
+- **Auth `/callback` allowlist fixed (2026-06-24):** middleware allowlisted `/auth/callback`
+  but the real route is `/callback` (route group `(auth)` is stripped from the URL).
+  Fixed in commit `4955e1e`; verify the live magic-link/OAuth round-trip during the env
+  + deploy pass.
+- **Headless axe:** a11y verdicts across M8/M10 rest on `eslint-plugin-jsx-a11y` + manual
+  contrast/semantic review; no browser/axe harness in the build env. Run a real axe pass
+  in a browser before/after the Vercel deploy.
