@@ -233,8 +233,11 @@ applied to the live DB — pending Varun (see §8.5).** M4 prompt refinements (�
 also done (keyword/length rules + single page-count re-pass; compile-service redeploy
 pending Varun, see §8.5). M8 design pass + M5/M8 tailoring UI (§8.3) are also done: warm editorial ink-on-paper
 identity (no §5.5 anti-patterns), the four non-happy states, AA contrast, "New Tailoring",
-editable name, and the two length questions. Next up: M9 (hardening + privacy review),
-then M10 (full IA + premium pass). Supabase keys are in place.
+editable name, and the two length questions. M9 (hardening + privacy review) is also
+done — verification-only, no code changes: semgrep `app/api` clean, no high/critical in
+`npm audit`, no provider/service key reachable from any client file, no resume/JD content
+in logs, weird/truncated/failing inputs all return clean typed errors (reviewer PASS, zero
+findings). Next up: M10 (full IA + premium pass). Supabase keys are in place.
 
 ### 8.1 — M7 data & persistence (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Migrations: `tailorings` table per §3 + RLS (`user_id = auth.uid()`). Add a
