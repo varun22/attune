@@ -247,12 +247,21 @@ where Supabase work begins.** Supabase keys are in place.
 - Keyword targeting: weave JD keywords into EXPERIENCE and PROJECT spans; touch the
   SKILLS section only occasionally when genuinely needed; never delete the
   candidate's existing skills/keywords; keep the no-fabrication rule. Tighten how
-  keywords are evaluated/selected.
+  keywords are evaluated/selected. **(Q2 resolved — Varun 2026-06-24:** "never delete
+  existing skills/keywords" is a hard rule about the candidate's SKILLS section of the
+  resume — the model may add to it but must never remove an existing skill/keyword. This
+  is about resume content, not the `<keywords>` output list.**)**
 - Length control: thread `sourceIsOnePage: boolean` and `targetLength: "one-page" |
   "longer"` from the request into the prompt; instruct the model to tighten or expand
   PROSE accordingly (it can only affect length via wording, not structure).
-- Gate: prompt unit tests for the new rules; existing encode/parse/sentinel
-  invariants (§5) still hold.
+- **Post-compile page-count re-pass (Q1 resolved — Varun 2026-06-24):** after compile,
+  check the PDF's page count against `targetLength`. If it misses, run **exactly one**
+  condense/expand re-pass (re-tailor PROSE in the missing direction, recompile) — a
+  single iteration, not a loop. The compile service returns the page count (or the route
+  parses it from the PDF). This re-pass is INDEPENDENT of and bounded separately from the
+  M6 compile-repair loop; the two must not multiply.
+- Gate: prompt unit tests for the new rules; page-count re-pass runs at most once;
+  existing encode/parse/sentinel invariants (§5) still hold.
 
 ### 8.3 — M5/M8 tailoring UI (FRONTEND)
 - Replace the "Clear" button with **"New Tailoring"**: save the current result to
@@ -263,18 +272,23 @@ where Supabase work begins.** Supabase keys are in place.
 - General user-friendliness pass on the tailoring screen.
 
 ### 8.4 — M10 pages (FRONTEND + CODER for account data)
-- Home: landing + the user's saved base resumes (up to 5; LaTeX upload/manage;
-  "tailor from this base" entry point).
+- **IA (Q3 resolved — Varun 2026-06-24):** two surfaces — a **public landing page**
+  (marketing/entry, no auth) AND a **behind-auth dashboard** (the user's saved base
+  resumes, recent tailorings, "tailor from this base" entry point). **The behind-auth
+  dashboard takes first priority**; the public landing follows.
+- Behind-auth dashboard: the user's saved base resumes (up to 5; LaTeX upload/manage;
+  "tailor from this base" entry point) + recent tailorings.
+- Public landing: marketing entry, unauthenticated; routes signed-in users to the
+  dashboard.
 - History: list named past tailorings (via `/api/history`); open/download each.
 - Profile/account: settings + manage base resumes.
-- Shared nav shell across home / history / profile / tailor.
+- Shared nav shell across dashboard / history / profile / tailor (the public landing
+  may use a lighter marketing nav).
 
-### Open questions for Varun (resolve before the owning milestone starts)
-1. **Page-length enforcement** — prompt-only, or add a post-compile page-count check
-   (compile service returns page count, or we parse the PDF) plus a bounded
-   "condense/expand" re-pass when the output misses the requested length? Prompt
-   guidance alone cannot guarantee a page count.
-2. **"Never remove anything from the keywords section"** — confirm this means "never
-   delete the candidate's existing skills/keywords," vs. something about the
-   `<keywords>` output list.
-3. **Home page** — public landing vs. behind-auth dashboard (feeds the M10 IA step).
+### Resolved decisions (was "Open questions for Varun" — all resolved 2026-06-24)
+1. **Page-length enforcement** → folded into §8.2: post-compile page-count check + a
+   single (one-iteration) condense/expand re-pass.
+2. **Skills/keywords deletion** → folded into §8.2: hard rule, never delete the
+   candidate's existing skills in the resume's SKILLS section.
+3. **Home page** → folded into §8.4: public landing + behind-auth dashboard, dashboard
+   first.
