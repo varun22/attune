@@ -175,6 +175,49 @@ hr {
   background: var(--color-ink-light);
 }
 
+/* Radio pill — show focus ring on the wrapping label when the hidden input
+   receives keyboard focus (the .sr-only input is focusable; `:has()` is
+   supported in all modern browsers Tailwind v4 targets). */
+label:has(.sr-only:focus-visible) {
+  outline: 2px solid var(--color-amber);
+  outline-offset: 2px;
+}
+
+/* Loading state animations ----------------------------------------------- */
+@keyframes progress-sweep {
+  0%   { transform: translateX(-100%); }
+  50%  { transform: translateX(150%); }
+  100% { transform: translateX(150%); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
+/* Skip-to-main link — visually hidden until focused ---------------------- */
+.skip-to-main {
+  position: absolute;
+  top: -3rem;
+  left: 1rem;
+  z-index: 9999;
+  padding: 0.375rem 0.75rem;
+  background-color: var(--color-amber);
+  color: var(--color-paper);
+  font-family: var(--font-body);
+  font-size: var(--text-body-sm);
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  transition: top 0.1s;
+}
+
+.skip-to-main:focus-visible {
+  top: 1rem;
+  outline: 2px solid var(--color-amber-dim);
+  outline-offset: 3px;
+}
+
 /* Screen-reader utilities ------------------------------------------------ */
 .sr-only {
   position: absolute;

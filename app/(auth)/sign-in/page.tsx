@@ -1,19 +1,18 @@
 /**
- * app/(auth)/sign-in/page.tsx — Authentication screen shell.
+ * app/(auth)/sign-in/page.tsx — Authentication screen.
  *
- * This is the M1 structural shell. The full magic-link / OAuth sign-in UI
- * is delivered in a later milestone. For now this provides:
- *   - Semantic HTML structure (main landmark, headings hierarchy)
- *   - Accessible, keyboard-reachable skeleton
- *   - Error parameter surfacing from the auth callback route
- *   - The correct route (/sign-in) that middleware redirects unauthenticated
- *     users to
+ * Editorial layout: left-anchored wordmark and heading, magic-link form.
+ * The form lives in SignInForm.tsx (client component with Supabase auth).
  *
- * No secrets, no server-only imports. The full auth form will be a client
- * component using createSupabaseBrowserClient from lib/supabase/client.
+ * Auth callback errors are surfaced via the `error` query param set by
+ * app/(auth)/callback/route.ts when token exchange fails.
+ *
+ * No secrets, no server-only imports. The form uses only NEXT_PUBLIC_* env vars
+ * via createSupabaseBrowserClient.
  */
 
 import type { Metadata } from "next";
+import { SignInForm } from "@/components/SignInForm";
 
 export const metadata: Metadata = {
   title: "Sign In",
@@ -25,113 +24,154 @@ interface SignInPageProps {
 
 export default async function SignInPage({ searchParams }: SignInPageProps) {
   const params = await searchParams;
-  const error = params.error;
+  const callbackError = params.error;
 
   return (
     <div
       style={{
         minHeight: "100dvh",
         backgroundColor: "var(--color-paper)",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "2rem 1rem",
+        display: "grid",
+        gridTemplateColumns: "1fr 1fr",
       }}
     >
-      <main
-        style={{ width: "100%", maxWidth: "22rem" }}
-        aria-labelledby="sign-in-heading"
+      {/* ------------------------------------------------------------------ */}
+      {/* Left — editorial branding column                                    */}
+      {/* ------------------------------------------------------------------ */}
+      <div
+        aria-hidden="true"
+        style={{
+          backgroundColor: "var(--color-ink)",
+          padding: "3rem",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+        }}
       >
         {/* Wordmark */}
-        <div
+        <span
           style={{
-            marginBottom: "2rem",
-            textAlign: "left",
+            fontFamily: "var(--font-display)",
+            fontSize: "var(--text-display-sm)",
+            color: "var(--color-paper)",
+            letterSpacing: "-0.01em",
           }}
         >
-          <span
+          ResuTailor
+        </span>
+
+        {/* Bottom editorial copy */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <div
+            style={{
+              width: "2rem",
+              height: "2px",
+              backgroundColor: "var(--color-amber)",
+            }}
+          />
+          <p
             style={{
               fontFamily: "var(--font-display)",
-              fontSize: "var(--text-display-sm)",
+              fontSize: "var(--text-display-md)",
+              color: "var(--color-paper)",
+              margin: 0,
+              lineHeight: 1.2,
+              letterSpacing: "-0.02em",
+              fontWeight: 400,
+              maxWidth: "20rem",
+            }}
+          >
+            Your resume,
+            <br />
+            tailored to every
+            <br />
+            job description.
+          </p>
+          <p
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-sm)",
+              color: "var(--color-paper-dark)",
+              margin: 0,
+              lineHeight: 1.6,
+              maxWidth: "22rem",
+            }}
+          >
+            Paste your LaTeX resume and a job posting. Get a correctly compiled,
+            layout-identical PDF with targeted wording in under a minute.
+          </p>
+        </div>
+      </div>
+
+      {/* ------------------------------------------------------------------ */}
+      {/* Right — sign-in form                                                */}
+      {/* ------------------------------------------------------------------ */}
+      <main
+        aria-labelledby="sign-in-heading"
+        style={{
+          padding: "3rem",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          maxWidth: "28rem",
+          margin: "0 auto",
+          width: "100%",
+        }}
+      >
+        <div style={{ marginBottom: "2rem" }}>
+          <h1
+            id="sign-in-heading"
+            style={{
+              fontFamily: "var(--font-display)",
+              fontSize: "var(--text-display-md)",
               color: "var(--color-ink)",
+              margin: "0 0 0.375rem",
+              fontWeight: 400,
               letterSpacing: "-0.01em",
             }}
           >
-            ResuTailor
-          </span>
+            Sign in
+          </h1>
+          <p
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-md)",
+              color: "var(--color-ink-light)",
+              margin: 0,
+              lineHeight: 1.5,
+            }}
+          >
+            Enter your email to receive a sign-in link.
+          </p>
         </div>
 
-        {/* Heading */}
-        <h1
-          id="sign-in-heading"
-          style={{
-            fontFamily: "var(--font-display)",
-            fontSize: "var(--text-display-md)",
-            color: "var(--color-ink)",
-            marginBottom: "0.5rem",
-            fontWeight: 400,
-          }}
-        >
-          Sign in
-        </h1>
-        <p
-          style={{
-            fontFamily: "var(--font-body)",
-            fontSize: "var(--text-body-md)",
-            color: "var(--color-ink-light)",
-            marginBottom: "2rem",
-          }}
-        >
-          Tailor your resume to any job description.
-        </p>
-
         {/* Auth callback error notice */}
-        {error && (
+        {callbackError && (
           <div
             role="alert"
             aria-live="assertive"
             style={{
               backgroundColor: "var(--color-error-bg)",
               border: "1px solid var(--color-error-red)",
+              borderLeft: "3px solid var(--color-error-red)",
               borderRadius: "var(--radius-md)",
-              padding: "0.75rem 1rem",
+              padding: "0.625rem 0.875rem",
               marginBottom: "1.5rem",
               color: "var(--color-error-red)",
               fontFamily: "var(--font-body)",
               fontSize: "var(--text-body-sm)",
+              lineHeight: 1.5,
             }}
           >
-            {error === "auth_callback_missing_code"
-              ? "Sign-in link is missing or expired. Please try again."
-              : error === "auth_callback_exchange_failed"
+            {callbackError === "auth_callback_missing_code"
+              ? "Sign-in link is missing or expired. Please request a new one."
+              : callbackError === "auth_callback_exchange_failed"
                 ? "Sign-in failed. Please request a new link."
                 : "Something went wrong. Please try again."}
           </div>
         )}
 
-        {/* Sign-in form placeholder — full implementation in a later milestone */}
-        <div
-          style={{
-            backgroundColor: "var(--color-paper-dark)",
-            border: "1px solid var(--color-ink-faint)",
-            borderRadius: "var(--radius-md)",
-            padding: "1.5rem",
-          }}
-          aria-label="Sign-in options"
-        >
-          <p
-            style={{
-              fontFamily: "var(--font-body)",
-              fontSize: "var(--text-body-sm)",
-              color: "var(--color-ink-light)",
-              textAlign: "center",
-              margin: 0,
-            }}
-          >
-            Sign-in form — coming in the auth milestone.
-          </p>
-        </div>
+        <SignInForm />
       </main>
     </div>
   );

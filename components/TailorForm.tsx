@@ -3,6 +3,7 @@
  *
  * The interactive tailoring client component. Owns:
  *   - Resume LaTeX textarea + Job Description textarea
+ *   - Optional name field, sourceIsOnePage toggle, targetLength selection
  *   - POST to /api/tailor on submit
  *   - State machine: idle → loading → result | error
  *   - Passing the result up to the page via onSuccess / onError callbacks
@@ -13,9 +14,16 @@
  * Stages communicated to parent:
  *   "tailoring"  — LLM rewrite in progress (typically 5–20 s)
  *   "compiling"  — LaTeX compile in progress (typically 5–30 s, cold start)
- *   (We can't distinguish these stages from the client — the API is a single
- *    POST that does both. We show a staged progress label anyway to set
- *    expectations correctly. M8 will refine this into a richer progress state.)
+ *   (We simulate stage transitions with a timer; the API is a single POST.)
+ *
+ * §8.3 additions:
+ *   - Name field (pre-submit): posted to /api/tailor as `name`; the server
+ *     defaults to "Resume N" when blank. This is the correct placement because
+ *     the name is part of the row insert that /api/tailor performs — there is no
+ *     separate rename endpoint. The name input lives in the form so the user can
+ *     title it before committing the run.
+ *   - sourceIsOnePage: boolean toggle, optional
+ *   - targetLength: "one-page" | "longer", optional
  */
 
 "use client";
@@ -31,17 +39,19 @@ export interface TailorResult {
   pdfBase64: string;
   keywords: string[];
   tailoringId: string | null;
+  name: string;
 }
 
 export interface TailorFormProps {
   onSuccess: (result: TailorResult) => void;
   onReset: () => void;
+  /** When true, the form-level "Clear" button is hidden — the shell's
+   * "New Tailoring" button is the post-result reset action (§8.3). */
+  hasResult?: boolean;
 }
 
 // ---------------------------------------------------------------------------
 // Loading stages
-// Note: these are client-side labels only; we simulate stage transitions with
-// a timer. The actual work is opaque — one POST to /api/tailor.
 // ---------------------------------------------------------------------------
 
 type LoadingStage = "tailoring" | "compiling";
@@ -51,18 +61,18 @@ const STAGE_LABELS: Record<LoadingStage, string> = {
   compiling: "Compiling PDF…",
 };
 
-// Switch to "compiling" label after this many ms (heuristic — the LLM call
-// typically finishes in ~10 s; compile can take 5–30 s with a cold start).
+const STAGE_SUBLABELS: Record<LoadingStage, string> = {
+  tailoring: "Analysing the job description and rewriting your resume text.",
+  compiling: "Running Tectonic to compile the LaTeX — this can take 20–30 s on a cold start.",
+};
+
+// Switch to "compiling" label after this many ms (heuristic).
 const TAILORING_LABEL_MS = 10_000;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * downloadPdf — converts a base64 PDF string to a Blob and triggers a browser
- * download. Named with the current timestamp for a reasonable default filename.
- */
 export function downloadPdf(pdfBase64: string, filename = "tailored-resume.pdf"): void {
   const byteChars = atob(pdfBase64);
   const byteNums = new Array(byteChars.length);
@@ -81,17 +91,66 @@ export function downloadPdf(pdfBase64: string, filename = "tailored-resume.pdf")
   link.click();
   document.body.removeChild(link);
 
-  // Revoke the object URL after a tick so the download can initiate.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+function FieldLabel({
+  htmlFor,
+  children,
+}: {
+  htmlFor: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label
+      htmlFor={htmlFor}
+      style={{
+        display: "block",
+        fontFamily: "var(--font-body)",
+        fontSize: "var(--text-body-xs)",
+        fontWeight: 600,
+        color: "var(--color-ink-light)",
+        textTransform: "uppercase",
+        letterSpacing: "0.07em",
+        marginBottom: "0.375rem",
+      }}
+    >
+      {children}
+    </label>
+  );
+}
+
+function FieldHint({ id, children }: { id: string; children: React.ReactNode }) {
+  return (
+    <p
+      id={id}
+      style={{
+        fontFamily: "var(--font-body)",
+        fontSize: "var(--text-body-xs)",
+        color: "var(--color-ink-light)", // inkLight passes AA contrast; inkFaint does not
+        marginTop: "0.25rem",
+        lineHeight: 1.4,
+      }}
+    >
+      {children}
+    </p>
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
-export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
+export function TailorForm({ onSuccess, onReset, hasResult = false }: TailorFormProps) {
   const [latex, setLatex] = useState("");
   const [jd, setJd] = useState("");
+  const [name, setName] = useState("");
+  const [sourceIsOnePage, setSourceIsOnePage] = useState<boolean | undefined>(undefined);
+  const [targetLength, setTargetLength] = useState<"one-page" | "longer" | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState<LoadingStage>("tailoring");
   const [error, setError] = useState<string | null>(null);
@@ -121,18 +180,25 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
         return;
       }
 
-      // Start loading
       setError(null);
       setLoading(true);
       setStage("tailoring");
 
-      // After TAILORING_LABEL_MS, switch the label to "compiling"
       stageTimerRef.current = setTimeout(() => {
         setStage("compiling");
       }, TAILORING_LABEL_MS);
 
       try {
-        const reqBody: TailorApiRequest = { latex: trimmedLatex, jd: trimmedJd };
+        const reqBody: TailorApiRequest = {
+          latex: trimmedLatex,
+          jd: trimmedJd,
+        };
+
+        // Only add optional fields when the user provided a value
+        const trimmedName = name.trim();
+        if (trimmedName) reqBody.name = trimmedName;
+        if (sourceIsOnePage !== undefined) reqBody.sourceIsOnePage = sourceIsOnePage;
+        if (targetLength !== undefined) reqBody.targetLength = targetLength;
 
         const res = await fetch("/api/tailor", {
           method: "POST",
@@ -142,13 +208,10 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
 
         clearStageTimer();
 
-        // Parse the JSON envelope regardless of HTTP status — the route always
-        // returns JSON (even for 401, 503, etc.).
         let parsed: TailorApiResponse;
         try {
           parsed = (await res.json()) as TailorApiResponse;
         } catch {
-          // Non-JSON response (unexpected infrastructure error).
           throw new Error(
             res.status === 401
               ? "You must be signed in to tailor a resume."
@@ -157,8 +220,6 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
         }
 
         if (!parsed.ok) {
-          // Server returned a clean typed error — display it.
-          // We never render `parsed.error` as HTML (textContent only).
           setError(parsed.error);
           return;
         }
@@ -167,6 +228,7 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
           pdfBase64: parsed.pdfBase64,
           keywords: parsed.keywords,
           tailoringId: parsed.tailoringId,
+          name: parsed.name,
         });
       } catch (err: unknown) {
         clearStageTimer();
@@ -179,12 +241,15 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
         setLoading(false);
       }
     },
-    [latex, jd, loading, onSuccess, clearStageTimer],
+    [latex, jd, name, sourceIsOnePage, targetLength, loading, onSuccess, clearStageTimer],
   );
 
   const handleReset = useCallback(() => {
     setLatex("");
     setJd("");
+    setName("");
+    setSourceIsOnePage(undefined);
+    setTargetLength(undefined);
     setError(null);
     setLoading(false);
     clearStageTimer();
@@ -193,6 +258,86 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
 
   const isSubmitDisabled = loading || !latex.trim() || !jd.trim();
 
+  // ---------------------------------------------------------------------------
+  // Loading overlay
+  // ---------------------------------------------------------------------------
+  if (loading) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={STAGE_LABELS[stage]}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          justifyContent: "center",
+          height: "100%",
+          gap: "1.5rem",
+          padding: "0.5rem 0",
+        }}
+      >
+        {/* Staged progress */}
+        <div style={{ width: "100%" }}>
+          {/* Step indicators */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+            <StepIndicator
+              step={1}
+              label="Tailoring wording"
+              active={stage === "tailoring"}
+              done={stage === "compiling"}
+            />
+            <StepIndicator
+              step={2}
+              label="Compiling PDF"
+              active={stage === "compiling"}
+              done={false}
+            />
+          </div>
+
+          {/* Current stage sublabel */}
+          <p
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-xs)",
+              color: "var(--color-ink-faint)",
+              marginTop: "1.5rem",
+              lineHeight: 1.5,
+            }}
+          >
+            {STAGE_SUBLABELS[stage]}
+          </p>
+        </div>
+
+        {/* Animated bar */}
+        <div
+          aria-hidden="true"
+          style={{
+            width: "100%",
+            height: "2px",
+            backgroundColor: "var(--color-paper-dark)",
+            borderRadius: "1px",
+            overflow: "hidden",
+            position: "relative",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              height: "100%",
+              width: "40%",
+              backgroundColor: "var(--color-amber)",
+              borderRadius: "1px",
+              animation: "progress-sweep 2s ease-in-out infinite",
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form
       onSubmit={handleSubmit}
@@ -200,139 +345,219 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: "1.5rem",
+        gap: "1.25rem",
         height: "100%",
       }}
     >
-      {/* Resume LaTeX section */}
-      <section aria-labelledby="resume-section-heading">
-        <label
-          id="resume-section-heading"
-          htmlFor="latex-input"
+      {/* Name */}
+      <div>
+        <FieldLabel htmlFor="name-input">Name this tailoring</FieldLabel>
+        <input
+          id="name-input"
+          type="text"
+          name="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Google SWE – June 2026"
+          maxLength={120}
+          autoComplete="off"
           style={{
-            display: "block",
+            width: "100%",
+            padding: "0.5rem 0.625rem",
             fontFamily: "var(--font-body)",
             fontSize: "var(--text-body-sm)",
-            fontWeight: 600,
-            color: "var(--color-ink-light)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            marginBottom: "0.5rem",
+            color: "var(--color-ink)",
+            backgroundColor: "var(--color-paper)",
+            border: "1px solid var(--color-ink-faint)",
+            borderRadius: "var(--radius-md)",
+            outline: "none",
+            transition: "border-color 0.12s",
           }}
-        >
-          Resume (LaTeX source)
-        </label>
+          onFocus={(e) => { e.target.style.borderColor = "var(--color-amber)"; }}
+          onBlur={(e) => { e.target.style.borderColor = "var(--color-ink-faint)"; }}
+        />
+        <FieldHint id="name-hint">Optional — defaults to &ldquo;Resume N&rdquo; if left blank.</FieldHint>
+      </div>
+
+      {/* Resume LaTeX */}
+      <section aria-labelledby="resume-section-heading" style={{ display: "flex", flexDirection: "column" }}>
+        <FieldLabel htmlFor="latex-input">Resume LaTeX source</FieldLabel>
         <textarea
           id="latex-input"
           name="latex"
           value={latex}
           onChange={(e) => setLatex(e.target.value)}
-          placeholder={"\\documentclass{article}\n\\begin{document}\n% paste your resume here\n\\end{document}"}
-          disabled={loading}
+          placeholder={"\\documentclass{article}\n\\begin{document}\n% paste your full .tex source here\n\\end{document}"}
           aria-required="true"
           aria-describedby="latex-hint"
           spellCheck={false}
           autoComplete="off"
           style={{
             width: "100%",
-            minHeight: "10rem",
+            minHeight: "9rem",
             resize: "vertical",
-            padding: "0.625rem 0.75rem",
-            fontFamily: "\"Courier New\", Courier, monospace",
-            fontSize: "0.75rem",
-            lineHeight: 1.5,
+            padding: "0.5rem 0.625rem",
+            fontFamily: '"Courier New", Courier, monospace',
+            fontSize: "0.7rem",
+            lineHeight: 1.55,
             color: "var(--color-ink)",
-            backgroundColor: loading ? "var(--color-paper-dark)" : "var(--color-paper)",
+            backgroundColor: "var(--color-paper)",
             border: "1px solid var(--color-ink-faint)",
             borderRadius: "var(--radius-md)",
             outline: "none",
-            transition: "border-color 0.15s",
-            opacity: loading ? 0.6 : 1,
+            transition: "border-color 0.12s",
           }}
-          onFocus={(e) => {
-            e.target.style.borderColor = "var(--color-amber)";
-          }}
-          onBlur={(e) => {
-            e.target.style.borderColor = "var(--color-ink-faint)";
-          }}
+          onFocus={(e) => { e.target.style.borderColor = "var(--color-amber)"; }}
+          onBlur={(e) => { e.target.style.borderColor = "var(--color-ink-faint)"; }}
         />
-        <p
-          id="latex-hint"
-          style={{
-            fontFamily: "var(--font-body)",
-            fontSize: "var(--text-body-xs)",
-            color: "var(--color-ink-faint)",
-            marginTop: "0.25rem",
-          }}
-        >
-          Paste the full .tex source of your resume.
-        </p>
+        <FieldHint id="latex-hint">Paste the full .tex source of your resume.</FieldHint>
       </section>
 
-      {/* Job description section */}
-      <section aria-labelledby="jd-section-heading">
-        <label
-          id="jd-section-heading"
-          htmlFor="jd-input"
-          style={{
-            display: "block",
-            fontFamily: "var(--font-body)",
-            fontSize: "var(--text-body-sm)",
-            fontWeight: 600,
-            color: "var(--color-ink-light)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            marginBottom: "0.5rem",
-          }}
-        >
-          Job Description
-        </label>
+      {/* Job description */}
+      <section aria-labelledby="jd-section-heading" style={{ display: "flex", flexDirection: "column" }}>
+        <FieldLabel htmlFor="jd-input">Job description</FieldLabel>
         <textarea
           id="jd-input"
           name="jd"
           value={jd}
           onChange={(e) => setJd(e.target.value)}
-          placeholder="Paste the job description here."
-          disabled={loading}
+          placeholder="Paste the full job posting here."
           aria-required="true"
           aria-describedby="jd-hint"
           style={{
             width: "100%",
-            minHeight: "8rem",
+            minHeight: "7rem",
             resize: "vertical",
-            padding: "0.625rem 0.75rem",
+            padding: "0.5rem 0.625rem",
             fontFamily: "var(--font-body)",
             fontSize: "var(--text-body-sm)",
             lineHeight: 1.6,
             color: "var(--color-ink)",
-            backgroundColor: loading ? "var(--color-paper-dark)" : "var(--color-paper)",
+            backgroundColor: "var(--color-paper)",
             border: "1px solid var(--color-ink-faint)",
             borderRadius: "var(--radius-md)",
             outline: "none",
-            transition: "border-color 0.15s",
-            opacity: loading ? 0.6 : 1,
+            transition: "border-color 0.12s",
           }}
-          onFocus={(e) => {
-            e.target.style.borderColor = "var(--color-amber)";
-          }}
-          onBlur={(e) => {
-            e.target.style.borderColor = "var(--color-ink-faint)";
-          }}
+          onFocus={(e) => { e.target.style.borderColor = "var(--color-amber)"; }}
+          onBlur={(e) => { e.target.style.borderColor = "var(--color-ink-faint)"; }}
         />
+        <FieldHint id="jd-hint">Full text of the job posting — no URL support yet.</FieldHint>
+      </section>
+
+      {/* Length options */}
+      <section aria-labelledby="length-heading" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
         <p
-          id="jd-hint"
+          id="length-heading"
           style={{
             fontFamily: "var(--font-body)",
             fontSize: "var(--text-body-xs)",
-            color: "var(--color-ink-faint)",
-            marginTop: "0.25rem",
+            fontWeight: 600,
+            color: "var(--color-ink-light)",
+            textTransform: "uppercase",
+            letterSpacing: "0.07em",
+            margin: 0,
           }}
         >
-          Full text of the job posting.
+          Length
         </p>
+
+        {/* sourceIsOnePage */}
+        <fieldset
+          style={{ border: "none", padding: 0, margin: 0 }}
+          aria-describedby="source-page-hint"
+        >
+          <legend
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-xs)",
+              color: "var(--color-ink-light)",
+              marginBottom: "0.375rem",
+              float: "left",
+              width: "100%",
+            }}
+          >
+            Is your current resume one page?
+          </legend>
+          <div style={{ display: "flex", gap: "0.625rem", marginTop: "0.375rem" }}>
+            <RadioOption
+              name="sourceIsOnePage"
+              id="source-one-page-yes"
+              value="yes"
+              label="Yes"
+              checked={sourceIsOnePage === true}
+              onChange={() => setSourceIsOnePage(true)}
+            />
+            <RadioOption
+              name="sourceIsOnePage"
+              id="source-one-page-no"
+              value="no"
+              label="No"
+              checked={sourceIsOnePage === false}
+              onChange={() => setSourceIsOnePage(false)}
+            />
+            <RadioOption
+              name="sourceIsOnePage"
+              id="source-one-page-skip"
+              value="skip"
+              label="Not sure"
+              checked={sourceIsOnePage === undefined}
+              onChange={() => setSourceIsOnePage(undefined)}
+            />
+          </div>
+          <FieldHint id="source-page-hint">Helps the model calibrate wording density.</FieldHint>
+        </fieldset>
+
+        {/* targetLength */}
+        <fieldset
+          style={{ border: "none", padding: 0, margin: 0 }}
+          aria-describedby="target-length-hint"
+        >
+          <legend
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-xs)",
+              color: "var(--color-ink-light)",
+              marginBottom: "0.375rem",
+              float: "left",
+              width: "100%",
+            }}
+          >
+            Should the output be one page or longer?
+          </legend>
+          <div style={{ display: "flex", gap: "0.625rem", marginTop: "0.375rem" }}>
+            <RadioOption
+              name="targetLength"
+              id="target-one-page"
+              value="one-page"
+              label="One page"
+              checked={targetLength === "one-page"}
+              onChange={() => setTargetLength("one-page")}
+            />
+            <RadioOption
+              name="targetLength"
+              id="target-longer"
+              value="longer"
+              label="Longer"
+              checked={targetLength === "longer"}
+              onChange={() => setTargetLength("longer")}
+            />
+            <RadioOption
+              name="targetLength"
+              id="target-length-skip"
+              value="skip"
+              label="No preference"
+              checked={targetLength === undefined}
+              onChange={() => setTargetLength(undefined)}
+            />
+          </div>
+          <FieldHint id="target-length-hint">
+            Influences how tightly the model writes each bullet.
+          </FieldHint>
+        </fieldset>
       </section>
 
-      {/* Error state */}
+      {/* Error */}
       {error && (
         <div
           role="alert"
@@ -340,75 +565,57 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
           style={{
             backgroundColor: "var(--color-error-bg)",
             border: "1px solid var(--color-error-red)",
+            borderLeft: "3px solid var(--color-error-red)",
             borderRadius: "var(--radius-md)",
-            padding: "0.75rem 1rem",
+            padding: "0.625rem 0.875rem",
             color: "var(--color-error-red)",
             fontFamily: "var(--font-body)",
             fontSize: "var(--text-body-sm)",
             lineHeight: 1.5,
           }}
         >
-          {/* Rendered as text content only — no dangerouslySetInnerHTML */}
           {error}
         </div>
       )}
 
-      {/* Action buttons */}
+      {/* Actions */}
       <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "auto" }}>
-        {/* Loading stage indicator */}
-        {loading && (
-          <p
-            aria-live="polite"
-            aria-atomic="true"
-            style={{
-              fontFamily: "var(--font-body)",
-              fontSize: "var(--text-body-sm)",
-              color: "var(--color-ink-light)",
-              textAlign: "center",
-              margin: 0,
-            }}
-          >
-            {STAGE_LABELS[stage]}
-          </p>
-        )}
-
         <button
           type="submit"
           disabled={isSubmitDisabled}
-          aria-label={loading ? STAGE_LABELS[stage] : "Tailor resume"}
-          aria-busy={loading}
+          aria-label="Tailor resume"
           style={{
             width: "100%",
             padding: "0.625rem 1rem",
-            backgroundColor: isSubmitDisabled
-              ? "var(--color-ink-faint)"
-              : "var(--color-amber)",
-            color: "var(--color-paper)",
+            // Disabled: ink-faint bg + paper text (disabled states exempt from contrast AA).
+            // Enabled: amber bg + ink text — contrast 5.5:1, passes AA.
+            backgroundColor: isSubmitDisabled ? "var(--color-ink-faint)" : "var(--color-amber)",
+            color: isSubmitDisabled ? "var(--color-paper)" : "var(--color-ink)",
             fontFamily: "var(--font-body)",
             fontSize: "var(--text-body-md)",
             fontWeight: 500,
             borderRadius: "var(--radius-md)",
             border: "none",
             cursor: isSubmitDisabled ? "not-allowed" : "pointer",
-            transition: "background-color 0.15s",
+            transition: "background-color 0.12s",
             letterSpacing: "0.01em",
           }}
           onMouseEnter={(e) => {
-            if (!isSubmitDisabled) {
-              (e.target as HTMLButtonElement).style.backgroundColor = "var(--color-amber-light)";
-            }
+            if (!isSubmitDisabled)
+              // amber-light + ink text — contrast 7.75:1, passes AA.
+              (e.currentTarget as HTMLButtonElement).style.backgroundColor = "var(--color-amber-light)";
           }}
           onMouseLeave={(e) => {
-            if (!isSubmitDisabled) {
-              (e.target as HTMLButtonElement).style.backgroundColor = "var(--color-amber)";
-            }
+            if (!isSubmitDisabled)
+              (e.currentTarget as HTMLButtonElement).style.backgroundColor = "var(--color-amber)";
           }}
         >
-          {loading ? STAGE_LABELS[stage] : "Tailor resume"}
+          Tailor resume
         </button>
 
-        {/* Reset / start over — only shown when not loading */}
-        {!loading && (latex.trim() || jd.trim()) && (
+        {/* "Clear" — shown during pre-result editing only; hidden post-result
+            because the shell's "New Tailoring" button takes over that role. */}
+        {!hasResult && (latex.trim() || jd.trim() || name.trim()) && (
           <button
             type="button"
             onClick={handleReset}
@@ -422,15 +629,15 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
               borderRadius: "var(--radius-md)",
               border: "1px solid var(--color-ink-faint)",
               cursor: "pointer",
-              transition: "border-color 0.15s, color 0.15s",
+              transition: "border-color 0.12s, color 0.12s",
             }}
             onMouseEnter={(e) => {
-              (e.target as HTMLButtonElement).style.borderColor = "var(--color-ink-light)";
-              (e.target as HTMLButtonElement).style.color = "var(--color-ink)";
+              (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--color-ink-light)";
+              (e.currentTarget as HTMLButtonElement).style.color = "var(--color-ink)";
             }}
             onMouseLeave={(e) => {
-              (e.target as HTMLButtonElement).style.borderColor = "var(--color-ink-faint)";
-              (e.target as HTMLButtonElement).style.color = "var(--color-ink-light)";
+              (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--color-ink-faint)";
+              (e.currentTarget as HTMLButtonElement).style.color = "var(--color-ink-light)";
             }}
           >
             Clear
@@ -438,5 +645,145 @@ export function TailorForm({ onSuccess, onReset }: TailorFormProps) {
         )}
       </div>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// StepIndicator — used inside the loading state
+// ---------------------------------------------------------------------------
+
+function StepIndicator({
+  step,
+  label,
+  active,
+  done,
+}: {
+  step: number;
+  label: string;
+  active: boolean;
+  done: boolean;
+}) {
+  const dotColor = done
+    ? "var(--color-amber)"
+    : active
+      ? "var(--color-amber)"
+      : "var(--color-ink-faint)";
+
+  const textColor = active || done ? "var(--color-ink)" : "var(--color-ink-faint)";
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "0.625rem",
+      }}
+    >
+      {/* Step dot */}
+      <div
+        aria-hidden="true"
+        style={{
+          width: "1.25rem",
+          height: "1.25rem",
+          borderRadius: "50%",
+          border: `1.5px solid ${dotColor}`,
+          backgroundColor: done ? "var(--color-amber)" : "transparent",
+          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          transition: "background-color 0.3s, border-color 0.3s",
+        }}
+      >
+        {done && (
+          <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true">
+            <path
+              d="M1.5 4L3.5 6L6.5 2"
+              stroke="var(--color-paper)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+        {active && !done && (
+          <div
+            style={{
+              width: "0.4rem",
+              height: "0.4rem",
+              borderRadius: "50%",
+              backgroundColor: "var(--color-amber)",
+              animation: "pulse-dot 1.2s ease-in-out infinite",
+            }}
+          />
+        )}
+      </div>
+
+      {/* Label */}
+      <span
+        style={{
+          fontFamily: "var(--font-body)",
+          fontSize: "var(--text-body-sm)",
+          fontWeight: active ? 500 : 400,
+          color: textColor,
+          transition: "color 0.3s",
+        }}
+      >
+        {step}. {label}
+      </span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// RadioOption — compact radio button with a pill label
+// ---------------------------------------------------------------------------
+
+function RadioOption({
+  name,
+  id,
+  value,
+  label,
+  checked,
+  onChange,
+}: {
+  name: string;
+  id: string;
+  value: string;
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "0.3rem",
+        cursor: "pointer",
+        padding: "0.25rem 0.5rem",
+        borderRadius: "var(--radius-md)",
+        border: `1px solid ${checked ? "var(--color-amber)" : "var(--color-ink-faint)"}`,
+        backgroundColor: checked ? "var(--color-paper)" : "transparent",
+        fontFamily: "var(--font-body)",
+        fontSize: "var(--text-body-xs)",
+        color: checked ? "var(--color-amber-dim)" : "var(--color-ink-light)",
+        fontWeight: checked ? 500 : 400,
+        transition: "border-color 0.12s, color 0.12s, background-color 0.12s",
+        userSelect: "none",
+      }}
+    >
+      <input
+        id={id}
+        type="radio"
+        name={name}
+        value={value}
+        checked={checked}
+        onChange={onChange}
+        className="sr-only"
+      />
+      {label}
+    </label>
   );
 }

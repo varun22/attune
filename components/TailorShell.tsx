@@ -2,13 +2,21 @@
  * components/TailorShell.tsx
  *
  * Client component that orchestrates the three-column tailoring layout:
- *   Left  — TailorForm (inputs + submit)
+ *   Left   — TailorForm (inputs + submit) or loading state
  *   Center — PdfPreviewDynamic (PDF hero) or empty/loading/error state
- *   Right  — KeywordList + download button
+ *   Right  — KeywordList + download + result metadata
  *
- * This component owns the result state produced by TailorForm and distributes
- * it to the preview and keyword panels. TailorForm calls onSuccess/onReset;
- * TailorShell updates state and passes the derived props down.
+ * State machine (screen-level):
+ *   "idle"     — initial; no inputs, no result
+ *   "result"   — successful tailoring; PDF + keywords shown
+ *
+ * Loading and error states live inside TailorForm and are surfaced via
+ * callbacks here. The three-column grid stays rendered at all times.
+ *
+ * §8.3 additions:
+ *   - "saved to history" confirmation when tailoringId is non-null
+ *   - "New Tailoring" button replaces the old "Clear" that lived in the shell
+ *   - Result name displayed in the right panel
  *
  * Design intent (brief §10):
  *   - The PDF is the visual hero: large, crisp, dominant in the center column.
@@ -19,7 +27,7 @@
 
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { TailorForm } from "./TailorForm";
 import { PdfPreviewDynamic } from "./PdfPreviewDynamic";
 import { KeywordList } from "./KeywordList";
@@ -32,43 +40,70 @@ import type { TailorResult } from "./TailorForm";
 
 export function TailorShell() {
   const [result, setResult] = useState<TailorResult | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [noticeTimer, setNoticeTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+
+  // Clean up timer on unmount
+  useEffect(() => {
+    return () => {
+      if (noticeTimer) clearTimeout(noticeTimer);
+    };
+  }, [noticeTimer]);
 
   const handleSuccess = useCallback((r: TailorResult) => {
     setResult(r);
+
+    // If the tailoring was persisted, show a brief "saved" notice
+    if (r.tailoringId !== null) {
+      setSavedNotice(true);
+      const t = setTimeout(() => setSavedNotice(false), 4000);
+      setNoticeTimer(t);
+    }
   }, []);
 
   const handleReset = useCallback(() => {
     setResult(null);
-  }, []);
+    setSavedNotice(false);
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      setNoticeTimer(null);
+    }
+  }, [noticeTimer]);
+
+  const handleNewTailoring = useCallback(() => {
+    // "New Tailoring" — persistence already happened server-side when
+    // /api/tailor returned a tailoringId. Simply reset to a clean input state.
+    handleReset();
+  }, [handleReset]);
 
   const handleDownload = useCallback(() => {
     if (!result) return;
-    const ts = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-    downloadPdf(result.pdfBase64, `tailored-resume-${ts}.pdf`);
+    const ts = new Date().toISOString().slice(0, 10);
+    const safeName = result.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    downloadPdf(result.pdfBase64, `${safeName || "tailored-resume"}-${ts}.pdf`);
   }, [result]);
 
-  const dataUri = result
-    ? `data:application/pdf;base64,${result.pdfBase64}`
-    : null;
+  const dataUri = result ? `data:application/pdf;base64,${result.pdfBase64}` : null;
 
   return (
     <div
       style={{
         flex: 1,
         display: "grid",
-        // Three-column layout: left input panel | center PDF hero | right keywords
-        // Responsive: on narrow viewports the center takes priority.
-        gridTemplateColumns: "18rem 1fr 14rem",
+        gridTemplateColumns: "19rem 1fr 15rem",
         gridTemplateRows: "1fr",
         overflow: "hidden",
         minHeight: 0,
       }}
     >
       {/* ------------------------------------------------------------------ */}
-      {/* Left panel — inputs                                                 */}
+      {/* Left panel — inputs / form                                          */}
       {/* ------------------------------------------------------------------ */}
       <aside
-        aria-label="Resume and job description inputs"
+        aria-label="Resume tailoring inputs"
         style={{
           borderRight: "1px solid var(--color-paper-dark)",
           backgroundColor: "var(--color-paper-dark)",
@@ -78,7 +113,90 @@ export function TailorShell() {
           flexDirection: "column",
         }}
       >
-        <TailorForm onSuccess={handleSuccess} onReset={handleReset} />
+        {/* Panel header */}
+        <div
+          style={{
+            borderBottom: "1px solid var(--color-ink-faint)",
+            paddingBottom: "0.875rem",
+            marginBottom: "1.25rem",
+          }}
+        >
+          <h2
+            style={{
+              fontFamily: "var(--font-display)",
+              fontSize: "var(--text-display-sm)",
+              color: "var(--color-ink)",
+              margin: 0,
+              fontWeight: 400,
+              letterSpacing: "-0.01em",
+            }}
+          >
+            {result ? "New run" : "Tailor"}
+          </h2>
+          {result && (
+            <p
+              style={{
+                fontFamily: "var(--font-body)",
+                fontSize: "var(--text-body-xs)",
+                color: "var(--color-ink-light)",
+                margin: "0.25rem 0 0",
+              }}
+            >
+              Fill in new inputs and run again, or start a fresh tailoring below.
+            </p>
+          )}
+        </div>
+
+        <TailorForm onSuccess={handleSuccess} onReset={handleReset} hasResult={result !== null} />
+
+        {/* "New Tailoring" — only shown after a result */}
+        {result && (
+          <div
+            style={{
+              marginTop: "1.25rem",
+              paddingTop: "1rem",
+              borderTop: "1px solid var(--color-ink-faint)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleNewTailoring}
+              style={{
+                width: "100%",
+                padding: "0.5rem 1rem",
+                backgroundColor: "transparent",
+                color: "var(--color-ink-light)",
+                fontFamily: "var(--font-body)",
+                fontSize: "var(--text-body-sm)",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-ink-faint)",
+                cursor: "pointer",
+                transition: "border-color 0.12s, color 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget).style.borderColor = "var(--color-ink-light)";
+                (e.currentTarget).style.color = "var(--color-ink)";
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget).style.borderColor = "var(--color-ink-faint)";
+                (e.currentTarget).style.color = "var(--color-ink-light)";
+              }}
+            >
+              New Tailoring
+            </button>
+            <p
+              style={{
+                fontFamily: "var(--font-body)",
+                fontSize: "var(--text-body-xs)",
+                color: "var(--color-ink-light)",
+                marginTop: "0.375rem",
+                textAlign: "center",
+              }}
+            >
+              Clears the form and resets the view.
+            </p>
+          </div>
+        )}
       </aside>
 
       {/* ------------------------------------------------------------------ */}
@@ -95,96 +213,60 @@ export function TailorShell() {
           padding: "2rem",
           gap: "1rem",
           backgroundColor: "var(--color-paper)",
+          position: "relative",
         }}
       >
-        {dataUri ? (
+        {/* "Saved" notice — transient, shown after successful persistence */}
+        {savedNotice && (
           <div
+            role="status"
+            aria-live="polite"
+            aria-label="Tailoring saved to history"
             style={{
-              width: "100%",
-              maxWidth: "44rem",
+              position: "absolute",
+              top: "1rem",
+              right: "1rem",
+              backgroundColor: "var(--color-success-bg)",
+              border: "1px solid var(--color-success)",
+              borderRadius: "var(--radius-md)",
+              padding: "0.375rem 0.75rem",
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-xs)",
+              color: "var(--color-success)",
+              fontWeight: 500,
+              display: "flex",
+              alignItems: "center",
+              gap: "0.375rem",
+              zIndex: 10,
             }}
           >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M2 6L5 9L10 3"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Saved to history
+          </div>
+        )}
+
+        {dataUri ? (
+          <div style={{ width: "100%", maxWidth: "44rem" }}>
             <PdfPreviewDynamic
               dataUri={dataUri}
               label="Tailored resume PDF preview"
             />
           </div>
         ) : (
-          /* Empty state — before any tailoring run */
-          <div
-            style={{
-              width: "100%",
-              maxWidth: "44rem",
-              aspectRatio: "8.5 / 11",
-              backgroundColor: "var(--color-paper)",
-              border: "1px solid var(--color-ink-faint)",
-              boxShadow: "var(--shadow-lift)",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "0.75rem",
-            }}
-            role="img"
-            aria-label="PDF preview — paste your resume and job description to get started"
-          >
-            <div
-              aria-hidden="true"
-              style={{
-                width: "3rem",
-                height: "3rem",
-                border: "1px solid var(--color-ink-faint)",
-                borderRadius: "var(--radius-sm)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 20 20"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M4 4h8l4 4v8H4V4z"
-                  stroke="var(--color-ink-faint)"
-                  strokeWidth="1.25"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M12 4v4h4"
-                  stroke="var(--color-ink-faint)"
-                  strokeWidth="1.25"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M7 11h6M7 13.5h4"
-                  stroke="var(--color-ink-faint)"
-                  strokeWidth="1.25"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </div>
-            <p
-              style={{
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-sm)",
-                color: "var(--color-ink-faint)",
-                textAlign: "center",
-                margin: 0,
-                maxWidth: "18rem",
-              }}
-            >
-              Your tailored resume will appear here after you submit.
-            </p>
-          </div>
+          <EmptyState />
         )}
       </main>
 
       {/* ------------------------------------------------------------------ */}
-      {/* Right panel — keywords + download                                   */}
+      {/* Right panel — keywords + download + result info                     */}
       {/* ------------------------------------------------------------------ */}
       <aside
         aria-label="Tailored keywords and download"
@@ -198,100 +280,257 @@ export function TailorShell() {
           gap: "1.5rem",
         }}
       >
-        <section aria-labelledby="keywords-heading">
-          <h2
-            id="keywords-heading"
-            style={{
-              fontFamily: "var(--font-body)",
-              fontSize: "var(--text-body-sm)",
-              fontWeight: 600,
-              color: "var(--color-ink-light)",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
-              marginBottom: "0.875rem",
-              marginTop: 0,
-            }}
-          >
-            Keywords
-          </h2>
+        {result ? (
+          <>
+            {/* Result metadata */}
+            <section aria-labelledby="result-meta-heading">
+              <p
+                id="result-meta-heading"
+                style={{
+                  fontFamily: "var(--font-body)",
+                  fontSize: "var(--text-body-xs)",
+                  fontWeight: 600,
+                  color: "var(--color-ink-light)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.07em",
+                  marginBottom: "0.5rem",
+                }}
+              >
+                Result
+              </p>
+              <p
+                style={{
+                  fontFamily: "var(--font-display)",
+                  fontSize: "var(--text-display-sm)",
+                  color: "var(--color-ink)",
+                  margin: 0,
+                  fontWeight: 400,
+                  letterSpacing: "-0.01em",
+                  lineHeight: 1.25,
+                  wordBreak: "break-word",
+                }}
+              >
+                {result.name}
+              </p>
+              {result.tailoringId === null && (
+                <p
+                  style={{
+                    fontFamily: "var(--font-body)",
+                    fontSize: "var(--text-body-xs)",
+                    color: "var(--color-ink-light)",
+                    marginTop: "0.375rem",
+                  }}
+                >
+                  Not saved — history unavailable right now.
+                </p>
+              )}
+            </section>
 
-          {result ? (
-            <KeywordList
-              keywords={result.keywords}
-              labelledById="keywords-heading"
-            />
-          ) : (
-            <p
-              style={{
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-sm)",
-                color: "var(--color-ink-faint)",
-                margin: 0,
-              }}
-            >
-              Keywords extracted from the job description will appear here.
-            </p>
-          )}
-        </section>
+            <hr style={{ border: "none", borderTop: "1px solid var(--color-ink-faint)", margin: 0 }} />
 
-        {/* Download button — shown only when a result is available */}
-        {result && (
-          <section aria-labelledby="download-heading">
+            {/* Keywords */}
+            <section aria-labelledby="keywords-heading">
+              <h2
+                id="keywords-heading"
+                style={{
+                  fontFamily: "var(--font-body)",
+                  fontSize: "var(--text-body-xs)",
+                  fontWeight: 600,
+                  color: "var(--color-ink-light)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.07em",
+                  marginBottom: "0.75rem",
+                  marginTop: 0,
+                }}
+              >
+                Keywords woven in
+              </h2>
+              <KeywordList
+                keywords={result.keywords}
+                labelledById="keywords-heading"
+              />
+            </section>
+
+            <hr style={{ border: "none", borderTop: "1px solid var(--color-ink-faint)", margin: 0 }} />
+
+            {/* Download */}
+            <section aria-labelledby="download-heading">
+              <h2
+                id="download-heading"
+                style={{
+                  fontFamily: "var(--font-body)",
+                  fontSize: "var(--text-body-xs)",
+                  fontWeight: 600,
+                  color: "var(--color-ink-light)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.07em",
+                  marginBottom: "0.75rem",
+                  marginTop: 0,
+                }}
+              >
+                Download
+              </h2>
+              <button
+                type="button"
+                onClick={handleDownload}
+                aria-label={`Download tailored resume "${result.name}" as PDF`}
+                style={{
+                  width: "100%",
+                  padding: "0.625rem 1rem",
+                  backgroundColor: "var(--color-ink)",
+                  color: "var(--color-paper)",
+                  fontFamily: "var(--font-body)",
+                  fontSize: "var(--text-body-sm)",
+                  fontWeight: 500,
+                  borderRadius: "var(--radius-md)",
+                  border: "none",
+                  cursor: "pointer",
+                  letterSpacing: "0.01em",
+                  transition: "background-color 0.12s",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "0.5rem",
+                }}
+                onMouseEnter={(e) => {
+                  (e.currentTarget).style.backgroundColor = "var(--color-ink-light)";
+                }}
+                onMouseLeave={(e) => {
+                  (e.currentTarget).style.backgroundColor = "var(--color-ink)";
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path
+                    d="M7 1v8M4 7l3 3 3-3M2 11h10"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Download PDF
+              </button>
+            </section>
+          </>
+        ) : (
+          /* Empty keywords panel */
+          <section aria-labelledby="keywords-placeholder-heading">
             <h2
-              id="download-heading"
-              style={{
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-sm)",
-                fontWeight: 600,
-                color: "var(--color-ink-light)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-                marginBottom: "0.875rem",
-                marginTop: 0,
-              }}
-            >
-              Download
-            </h2>
-            <button
-              type="button"
-              onClick={handleDownload}
-              aria-label="Download tailored resume as PDF"
-              style={{
-                width: "100%",
-                padding: "0.625rem 1rem",
-                backgroundColor: "var(--color-ink)",
-                color: "var(--color-paper)",
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-sm)",
-                fontWeight: 500,
-                borderRadius: "var(--radius-md)",
-                border: "none",
-                cursor: "pointer",
-                letterSpacing: "0.01em",
-                transition: "background-color 0.15s",
-              }}
-              onMouseEnter={(e) => {
-                (e.target as HTMLButtonElement).style.backgroundColor = "var(--color-ink-light)";
-              }}
-              onMouseLeave={(e) => {
-                (e.target as HTMLButtonElement).style.backgroundColor = "var(--color-ink)";
-              }}
-            >
-              Download PDF
-            </button>
-            <p
+              id="keywords-placeholder-heading"
               style={{
                 fontFamily: "var(--font-body)",
                 fontSize: "var(--text-body-xs)",
-                color: "var(--color-ink-faint)",
-                marginTop: "0.375rem",
+                fontWeight: 600,
+                color: "var(--color-ink-light)",
+                textTransform: "uppercase",
+                letterSpacing: "0.07em",
+                marginBottom: "0.75rem",
+                marginTop: 0,
               }}
             >
-              Saves as tailored-resume-[date].pdf
+              Keywords
+            </h2>
+            <p
+              style={{
+                fontFamily: "var(--font-body)",
+                fontSize: "var(--text-body-sm)",
+                color: "var(--color-ink-light)",
+                lineHeight: 1.5,
+                margin: 0,
+              }}
+            >
+              Keywords extracted from the job description will appear here after a successful run.
             </p>
           </section>
         )}
       </aside>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// EmptyState — center panel before any tailoring
+// ---------------------------------------------------------------------------
+
+function EmptyState() {
+  return (
+    <div
+      style={{
+        width: "100%",
+        maxWidth: "44rem",
+        aspectRatio: "8.5 / 11",
+        backgroundColor: "var(--color-paper)",
+        border: "1px solid var(--color-ink-faint)",
+        boxShadow: "var(--shadow-lift)",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
+        justifyContent: "flex-end",
+        padding: "2.5rem",
+        gap: "0.5rem",
+        position: "relative",
+        overflow: "hidden",
+      }}
+      role="img"
+      aria-label="PDF preview — paste your resume and job description to get started"
+    >
+      {/* Decorative ruled lines — editorial feel */}
+      <div aria-hidden="true" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+        {[0.18, 0.26, 0.34, 0.42, 0.50, 0.56, 0.62, 0.68, 0.74, 0.80].map((frac) => (
+          <div
+            key={frac}
+            style={{
+              position: "absolute",
+              top: `${frac * 100}%`,
+              left: "2.5rem",
+              right: "2.5rem",
+              height: "1px",
+              backgroundColor: "var(--color-paper-dark)",
+            }}
+          />
+        ))}
+        {/* Decorative vertical accent mark */}
+        <div
+          style={{
+            position: "absolute",
+            top: "2.5rem",
+            left: "2.5rem",
+            width: "2px",
+            height: "3rem",
+            backgroundColor: "var(--color-amber)",
+            opacity: 0.4,
+          }}
+        />
+      </div>
+
+      {/* Bottom-anchored copy — editorial, left-aligned */}
+      <p
+        style={{
+          fontFamily: "var(--font-display)",
+          fontSize: "var(--text-display-sm)",
+          color: "var(--color-ink-light)",
+          margin: 0,
+          lineHeight: 1.2,
+          letterSpacing: "-0.01em",
+          position: "relative",
+        }}
+      >
+        Your tailored resume
+        <br />
+        will appear here.
+      </p>
+      <p
+        style={{
+          fontFamily: "var(--font-body)",
+          fontSize: "var(--text-body-sm)",
+          color: "var(--color-ink-light)",
+          margin: 0,
+          lineHeight: 1.5,
+          position: "relative",
+        }}
+      >
+        Paste your LaTeX source and a job description, then press &ldquo;Tailor resume&rdquo;.
+      </p>
     </div>
   );
 }

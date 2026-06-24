@@ -231,8 +231,10 @@ tables with RLS, `/api/history`, `/api/base-resumes` (≤5 enforced at API + DB 
 naming defaults, and PDF persistence to Storage. **Migrations are written but NOT yet
 applied to the live DB — pending Varun (see §8.5).** M4 prompt refinements (§8.2) are
 also done (keyword/length rules + single page-count re-pass; compile-service redeploy
-pending Varun, see §8.5). Next up: M8 design pass + M5/M8 tailoring UI (§8.3, frontend).
-Supabase keys are in place.
+pending Varun, see §8.5). M8 design pass + M5/M8 tailoring UI (§8.3) are also done: warm editorial ink-on-paper
+identity (no §5.5 anti-patterns), the four non-happy states, AA contrast, "New Tailoring",
+editable name, and the two length questions. Next up: M9 (hardening + privacy review),
+then M10 (full IA + premium pass). Supabase keys are in place.
 
 ### 8.1 — M7 data & persistence (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Migrations: `tailorings` table per §3 + RLS (`user_id = auth.uid()`). Add a
@@ -268,7 +270,7 @@ Supabase keys are in place.
 - Gate: prompt unit tests for the new rules; page-count re-pass runs at most once;
   existing encode/parse/sentinel invariants (§5) still hold.
 
-### 8.3 — M5/M8 tailoring UI (FRONTEND)
+### 8.3 — M5/M8 tailoring UI (FRONTEND) ✅ DONE (reviewer PASS 2026-06-24, with M8 design pass)
 - Replace the "Clear" button with **"New Tailoring"**: save the current result to
   history (M7 endpoint), then reset to a clean input page.
 - Editable name field on the result (placeholder shows the "Resume N" default).

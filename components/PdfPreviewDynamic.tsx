@@ -98,7 +98,7 @@ export function PdfPreviewDynamic({
           backgroundColor: "var(--color-paper)",
           border: "1px solid var(--color-ink-faint)",
           boxShadow: "var(--shadow-lift)",
-          color: "var(--color-ink-faint)",
+          color: "var(--color-ink-light)",
           fontFamily: "var(--font-body)",
           fontSize: "var(--text-body-sm)",
         }}

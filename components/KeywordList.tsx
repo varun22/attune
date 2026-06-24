@@ -25,7 +25,7 @@ export function KeywordList({ keywords, labelledById }: KeywordListProps) {
         style={{
           fontFamily: "var(--font-body)",
           fontSize: "var(--text-body-sm)",
-          color: "var(--color-ink-faint)",
+          color: "var(--color-ink-light)",
           margin: 0,
         }}
       >
