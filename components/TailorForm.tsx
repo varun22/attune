@@ -48,6 +48,10 @@ export interface TailorFormProps {
   /** When true, the form-level "Clear" button is hidden — the shell's
    * "New Tailoring" button is the post-result reset action (§8.3). */
   hasResult?: boolean;
+  /** Pre-populate the LaTeX field (e.g. "tailor from this base" flow). */
+  initialLatex?: string;
+  /** Pre-populate the name field. */
+  initialName?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -145,10 +149,16 @@ function FieldHint({ id, children }: { id: string; children: React.ReactNode }) 
 // Component
 // ---------------------------------------------------------------------------
 
-export function TailorForm({ onSuccess, onReset, hasResult = false }: TailorFormProps) {
-  const [latex, setLatex] = useState("");
+export function TailorForm({
+  onSuccess,
+  onReset,
+  hasResult = false,
+  initialLatex = "",
+  initialName = "",
+}: TailorFormProps) {
+  const [latex, setLatex] = useState(initialLatex);
   const [jd, setJd] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [sourceIsOnePage, setSourceIsOnePage] = useState<boolean | undefined>(undefined);
   const [targetLength, setTargetLength] = useState<"one-page" | "longer" | undefined>(undefined);
   const [loading, setLoading] = useState(false);

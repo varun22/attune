@@ -421,3 +421,72 @@ export type BaseResumeApiResponse =
       error: string;
       limitExceeded?: true; // present and true when the ≤5 limit was the cause
     };
+
+/**
+ * BaseResumeListResponse — shape of the JSON envelope from GET /api/base-resumes.
+ *
+ * Returns the full BaseResumeRow (including `latex`) for each saved resume.
+ * The ≤5 cap means the total payload is small (at most 5 × ≤200 KB).
+ * Including `latex` avoids a second round-trip when the dashboard wants to
+ * prefill the tailor form with "tailor from this base".
+ *
+ * Never exposed via URL or query string — returned only in a JSON response body.
+ */
+export type BaseResumeListResponse =
+  | {
+      ok: true;
+      baseResumes: BaseResumeRow[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * BaseResumeDeleteResponse — shape of the JSON envelope from
+ * DELETE /api/base-resumes/[id].
+ *
+ * On success (`ok: true`): the deleted row's `id` is echoed back.
+ * On not-found/cross-user: `ok: false` with a 404-appropriate message.
+ * On other error: `ok: false` with a generic message.
+ */
+export type BaseResumeDeleteResponse =
+  | {
+      ok: true;
+      id: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * TailoringPdfResponse — shape of the JSON envelope from
+ * GET /api/tailorings/[id]/pdf.
+ *
+ * Returns a short-lived (60 s) signed Supabase Storage URL for the PDF.
+ *
+ * Design choice — signed URL rather than streaming bytes:
+ *   1. The compile pipeline already stores the PDF in Supabase Storage, so
+ *      re-streaming bytes through the API server would add latency and waste
+ *      Vercel compute for large blobs.
+ *   2. A signed URL lets the browser download directly from the Storage CDN,
+ *      keeping the API response tiny (just a URL string).
+ *   3. The UUID-only path (`/api/tailorings/{id}/pdf`) is opaque — no resume
+ *      content in the URL. The signed URL itself contains an opaque token, not
+ *      resume text.
+ *   4. Short TTL (60 s) limits exposure if the URL is accidentally logged
+ *      elsewhere; the client must re-request for repeat opens.
+ *
+ * The tailoring UUID in the API path is not resume content (it is an opaque
+ * identifier), so it satisfies the "no resume/JD content in URLs" invariant.
+ */
+export type TailoringPdfResponse =
+  | {
+      ok: true;
+      url: string; // short-lived signed Supabase Storage URL (~60 s TTL)
+    }
+  | {
+      ok: false;
+      error: string;
+    };

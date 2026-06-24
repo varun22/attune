@@ -7,15 +7,21 @@
  *   Right  — KeywordList + download + result metadata
  *
  * State machine (screen-level):
- *   "idle"     — initial; no inputs, no result
- *   "result"   — successful tailoring; PDF + keywords shown
+ *   "idle"   — initial; no inputs, no result
+ *   "result" — successful tailoring; PDF + keywords shown
  *
  * Loading and error states live inside TailorForm and are surfaced via
  * callbacks here. The three-column grid stays rendered at all times.
  *
+ * Prefill from base resume (M10):
+ *   When the dashboard navigates to /tailor?from=base, TailorShellInner reads
+ *   sessionStorage key "rt_prefill_base" (set by the dashboard) to populate
+ *   the latex and name fields. The latex itself never appears in any URL —
+ *   only the opaque "from=base" signal does.
+ *
  * §8.3 additions:
  *   - "saved to history" confirmation when tailoringId is non-null
- *   - "New Tailoring" button replaces the old "Clear" that lived in the shell
+ *   - "New Tailoring" button replaces "Clear" as the post-result action
  *   - Result name displayed in the right panel
  *
  * Design intent (brief §10):
@@ -27,7 +33,8 @@
 
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { TailorForm } from "./TailorForm";
 import { PdfPreviewDynamic } from "./PdfPreviewDynamic";
 import { KeywordList } from "./KeywordList";
@@ -35,15 +42,85 @@ import { downloadPdf } from "./TailorForm";
 import type { TailorResult } from "./TailorForm";
 
 // ---------------------------------------------------------------------------
-// Component
+// sessionStorage key for the "tailor from this base" prefill mechanism.
+// The dashboard writes this key before navigating; this component reads and
+// immediately clears it so it doesn't persist across sessions.
+// ---------------------------------------------------------------------------
+const PREFILL_STORAGE_KEY = "rt_prefill_base";
+
+interface PrefillData {
+  latex: string;
+  name: string;
+}
+
+// ---------------------------------------------------------------------------
+// TailorShell — exported wrapper that provides Suspense for useSearchParams
 // ---------------------------------------------------------------------------
 
 export function TailorShell() {
+  return (
+    <Suspense fallback={<TailorShellSkeleton />}>
+      <TailorShellInner />
+    </Suspense>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// TailorShellSkeleton — shown during Suspense boundary resolution
+// ---------------------------------------------------------------------------
+
+function TailorShellSkeleton() {
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: "grid",
+        gridTemplateColumns: "19rem 1fr 15rem",
+        overflow: "hidden",
+        minHeight: 0,
+      }}
+      aria-busy="true"
+      aria-label="Loading tailoring screen"
+    >
+      <div style={{ backgroundColor: "var(--color-paper-dark)", borderRight: "1px solid var(--color-paper-dark)" }} />
+      <div style={{ backgroundColor: "var(--color-paper)" }} />
+      <div style={{ backgroundColor: "var(--color-paper-dark)", borderLeft: "1px solid var(--color-paper-dark)" }} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// TailorShellInner — the real component; uses useSearchParams
+// ---------------------------------------------------------------------------
+
+function TailorShellInner() {
+  const searchParams = useSearchParams();
+  const fromBase = searchParams.get("from") === "base";
+
+  const [prefill, setPrefill] = useState<PrefillData | null>(null);
   const [result, setResult] = useState<TailorResult | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [noticeTimer, setNoticeTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
 
-  // Clean up timer on unmount
+  // Read sessionStorage prefill exactly once when ?from=base is present.
+  useEffect(() => {
+    if (!fromBase) return;
+    try {
+      const raw = sessionStorage.getItem(PREFILL_STORAGE_KEY);
+      if (raw) {
+        const data = JSON.parse(raw) as PrefillData;
+        if (data.latex) {
+          setPrefill(data);
+        }
+        // Clear immediately — don't persist across navigations
+        sessionStorage.removeItem(PREFILL_STORAGE_KEY);
+      }
+    } catch {
+      // sessionStorage may be unavailable in certain contexts; silently ignore.
+    }
+  }, [fromBase]);
+
+  // Cleanup timer on unmount
   useEffect(() => {
     return () => {
       if (noticeTimer) clearTimeout(noticeTimer);
@@ -52,8 +129,6 @@ export function TailorShell() {
 
   const handleSuccess = useCallback((r: TailorResult) => {
     setResult(r);
-
-    // If the tailoring was persisted, show a brief "saved" notice
     if (r.tailoringId !== null) {
       setSavedNotice(true);
       const t = setTimeout(() => setSavedNotice(false), 4000);
@@ -63,6 +138,7 @@ export function TailorShell() {
 
   const handleReset = useCallback(() => {
     setResult(null);
+    setPrefill(null);
     setSavedNotice(false);
     if (noticeTimer) {
       clearTimeout(noticeTimer);
@@ -71,8 +147,6 @@ export function TailorShell() {
   }, [noticeTimer]);
 
   const handleNewTailoring = useCallback(() => {
-    // "New Tailoring" — persistence already happened server-side when
-    // /api/tailor returned a tailoringId. Simply reset to a clean input state.
     handleReset();
   }, [handleReset]);
 
@@ -131,7 +205,7 @@ export function TailorShell() {
               letterSpacing: "-0.01em",
             }}
           >
-            {result ? "New run" : "Tailor"}
+            {result ? "New run" : prefill ? "Tailor from base" : "Tailor"}
           </h2>
           {result && (
             <p
@@ -145,9 +219,27 @@ export function TailorShell() {
               Fill in new inputs and run again, or start a fresh tailoring below.
             </p>
           )}
+          {prefill && !result && (
+            <p
+              style={{
+                fontFamily: "var(--font-body)",
+                fontSize: "var(--text-body-xs)",
+                color: "var(--color-ink-light)",
+                margin: "0.25rem 0 0",
+              }}
+            >
+              Pre-filled from &ldquo;{prefill.name}&rdquo;. Paste a job description and tailor.
+            </p>
+          )}
         </div>
 
-        <TailorForm onSuccess={handleSuccess} onReset={handleReset} hasResult={result !== null} />
+        <TailorForm
+          onSuccess={handleSuccess}
+          onReset={handleReset}
+          hasResult={result !== null}
+          initialLatex={prefill?.latex ?? ""}
+          initialName={prefill ? `${prefill.name} — tailored` : ""}
+        />
 
         {/* "New Tailoring" — only shown after a result */}
         {result && (
@@ -174,12 +266,12 @@ export function TailorShell() {
                 transition: "border-color 0.12s, color 0.12s",
               }}
               onMouseEnter={(e) => {
-                (e.currentTarget).style.borderColor = "var(--color-ink-light)";
-                (e.currentTarget).style.color = "var(--color-ink)";
+                e.currentTarget.style.borderColor = "var(--color-ink-light)";
+                e.currentTarget.style.color = "var(--color-ink)";
               }}
               onMouseLeave={(e) => {
-                (e.currentTarget).style.borderColor = "var(--color-ink-faint)";
-                (e.currentTarget).style.color = "var(--color-ink-light)";
+                e.currentTarget.style.borderColor = "var(--color-ink-faint)";
+                e.currentTarget.style.color = "var(--color-ink-light)";
               }}
             >
               New Tailoring
@@ -216,7 +308,7 @@ export function TailorShell() {
           position: "relative",
         }}
       >
-        {/* "Saved" notice — transient, shown after successful persistence */}
+        {/* "Saved" notice */}
         {savedNotice && (
           <div
             role="status"
@@ -241,13 +333,7 @@ export function TailorShell() {
             }}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path
-                d="M2 6L5 9L10 3"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              <path d="M2 6L5 9L10 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             Saved to history
           </div>
@@ -255,10 +341,7 @@ export function TailorShell() {
 
         {dataUri ? (
           <div style={{ width: "100%", maxWidth: "44rem" }}>
-            <PdfPreviewDynamic
-              dataUri={dataUri}
-              label="Tailored resume PDF preview"
-            />
+            <PdfPreviewDynamic dataUri={dataUri} label="Tailored resume PDF preview" />
           </div>
         ) : (
           <EmptyState />
@@ -313,14 +396,7 @@ export function TailorShell() {
                 {result.name}
               </p>
               {result.tailoringId === null && (
-                <p
-                  style={{
-                    fontFamily: "var(--font-body)",
-                    fontSize: "var(--text-body-xs)",
-                    color: "var(--color-ink-light)",
-                    marginTop: "0.375rem",
-                  }}
-                >
+                <p style={{ fontFamily: "var(--font-body)", fontSize: "var(--text-body-xs)", color: "var(--color-ink-light)", marginTop: "0.375rem" }}>
                   Not saved — history unavailable right now.
                 </p>
               )}
@@ -345,10 +421,7 @@ export function TailorShell() {
               >
                 Keywords woven in
               </h2>
-              <KeywordList
-                keywords={result.keywords}
-                labelledById="keywords-heading"
-              />
+              <KeywordList keywords={result.keywords} labelledById="keywords-heading" />
             </section>
 
             <hr style={{ border: "none", borderTop: "1px solid var(--color-ink-faint)", margin: 0 }} />
@@ -392,28 +465,17 @@ export function TailorShell() {
                   justifyContent: "center",
                   gap: "0.5rem",
                 }}
-                onMouseEnter={(e) => {
-                  (e.currentTarget).style.backgroundColor = "var(--color-ink-light)";
-                }}
-                onMouseLeave={(e) => {
-                  (e.currentTarget).style.backgroundColor = "var(--color-ink)";
-                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink-light)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink)"; }}
               >
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path
-                    d="M7 1v8M4 7l3 3 3-3M2 11h10"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                  <path d="M7 1v8M4 7l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 Download PDF
               </button>
             </section>
           </>
         ) : (
-          /* Empty keywords panel */
           <section aria-labelledby="keywords-placeholder-heading">
             <h2
               id="keywords-placeholder-heading"
@@ -430,15 +492,7 @@ export function TailorShell() {
             >
               Keywords
             </h2>
-            <p
-              style={{
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-sm)",
-                color: "var(--color-ink-light)",
-                lineHeight: 1.5,
-                margin: 0,
-              }}
-            >
+            <p style={{ fontFamily: "var(--font-body)", fontSize: "var(--text-body-sm)", color: "var(--color-ink-light)", lineHeight: 1.5, margin: 0 }}>
               Keywords extracted from the job description will appear here after a successful run.
             </p>
           </section>
@@ -474,7 +528,7 @@ function EmptyState() {
       role="img"
       aria-label="PDF preview — paste your resume and job description to get started"
     >
-      {/* Decorative ruled lines — editorial feel */}
+      {/* Decorative ruled lines */}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
         {[0.18, 0.26, 0.34, 0.42, 0.50, 0.56, 0.62, 0.68, 0.74, 0.80].map((frac) => (
           <div
@@ -489,7 +543,6 @@ function EmptyState() {
             }}
           />
         ))}
-        {/* Decorative vertical accent mark */}
         <div
           style={{
             position: "absolute",
@@ -503,7 +556,6 @@ function EmptyState() {
         />
       </div>
 
-      {/* Bottom-anchored copy — editorial, left-aligned */}
       <p
         style={{
           fontFamily: "var(--font-display)",

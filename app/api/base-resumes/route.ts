@@ -1,9 +1,20 @@
 /**
- * app/api/base-resumes/route.ts — POST /api/base-resumes
+ * app/api/base-resumes/route.ts — GET + POST /api/base-resumes
  *
- * Saves a new base resume (LaTeX source + name) to the `base_resumes` table.
+ * GET  — list the authenticated user's saved base resumes (including latex).
+ * POST — save a new base resume (LaTeX source + name) to the `base_resumes` table.
  *
- * ## Limit enforcement
+ * ## GET design
+ *
+ * Returns the full BaseResumeRow for each saved resume, including `latex`.
+ * The ≤5 cap keeps the payload manageable (at most 5 × ≤200 KB). Including
+ * `latex` avoids a second round-trip when the dashboard prefills the tailor
+ * form with "tailor from this base".
+ *
+ * `latex` content NEVER appears in URLs, query strings, or logs — it is
+ * returned only in the JSON response body.
+ *
+ * ## POST — limit enforcement
  *
  * A user may store at most 5 base resumes (MAX_BASE_RESUMES = 5). This is
  * enforced at the API layer in `insertBaseResume` (lib/db/tailorings.ts), which
@@ -23,8 +34,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { insertBaseResume, MAX_BASE_RESUMES } from "@/lib/db/tailorings";
-import type { BaseResumeApiResponse } from "@/lib/types";
+import { insertBaseResume, listBaseResumes, MAX_BASE_RESUMES } from "@/lib/db/tailorings";
+import type { BaseResumeApiResponse, BaseResumeListResponse } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // Input validation schema
@@ -151,5 +162,58 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json(
     { ok: true, id: result.id, name } satisfies BaseResumeApiResponse,
     { status: 201 },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// GET handler — list the authenticated user's base resumes
+// ---------------------------------------------------------------------------
+
+export async function GET(_request: NextRequest): Promise<NextResponse> {
+  // -------------------------------------------------------------------------
+  // Step 1: Authenticate
+  // -------------------------------------------------------------------------
+
+  let userId: string;
+  let supabaseClient: Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+  try {
+    supabaseClient = await createSupabaseServerClient();
+    const {
+      data: { user },
+      error,
+    } = await supabaseClient.auth.getUser();
+
+    if (error || !user) {
+      return NextResponse.json(
+        { ok: false, error: "Authentication required." } satisfies BaseResumeListResponse,
+        { status: 401 },
+      );
+    }
+    userId = user.id;
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Authentication service unavailable." } satisfies BaseResumeListResponse,
+      { status: 503 },
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 2: Fetch the user's base resumes (RLS-scoped via anon client)
+  // -------------------------------------------------------------------------
+
+  const result = await listBaseResumes(supabaseClient, userId);
+
+  if (!result.ok) {
+    console.error("[base-resumes] GET listBaseResumes failed: db_error");
+    return NextResponse.json(
+      { ok: false, error: "Failed to load base resumes. Please try again." } satisfies BaseResumeListResponse,
+      { status: 500 },
+    );
+  }
+
+  return NextResponse.json(
+    { ok: true, baseResumes: result.baseResumes } satisfies BaseResumeListResponse,
+    { status: 200 },
   );
 }

@@ -51,9 +51,10 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   // Redirect unauthenticated users away from protected app routes.
-  // The sign-in page and auth callback are always public.
+  // The sign-in page, auth callback, and public landing are always public.
   const { pathname } = request.nextUrl;
   const isPublicPath =
+    pathname === "/" ||
     pathname.startsWith("/sign-in") ||
     pathname.startsWith("/auth/callback") ||
     pathname.startsWith("/_next") ||

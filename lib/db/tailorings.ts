@@ -27,7 +27,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { TailoringRowInsert, TailoringRow, BaseResumeRowInsert } from "@/lib/types";
+import type { TailoringRowInsert, TailoringRow, BaseResumeRow, BaseResumeRowInsert } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // JD snippet helper
@@ -268,4 +268,148 @@ export async function insertBaseResume(
   }
 
   return { ok: true, id: data.id as string };
+}
+
+// ---------------------------------------------------------------------------
+// List base resumes
+// ---------------------------------------------------------------------------
+
+/**
+ * listBaseResumes — return all base resumes for the authenticated user.
+ *
+ * Includes the `latex` field because the dashboard needs it both for display
+ * and for prefilling the tailor form ("tailor from this base") without a
+ * second round-trip. The ≤5 cap keeps the total payload manageable.
+ *
+ * Uses the anon client so RLS restricts the result to the calling user's rows.
+ * A defensive `eq("user_id", userId)` filter is also applied.
+ *
+ * On error, `error` carries `error.code` only (not the raw Postgres message).
+ */
+export async function listBaseResumes(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<{ ok: true; baseResumes: BaseResumeRow[] } | { ok: false; error: string }> {
+  const { data, error } = await supabase
+    .from("base_resumes")
+    .select("id, user_id, name, latex, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("[db/tailorings] listBaseResumes failed:", error.code);
+    return { ok: false, error: error.code ?? "query_failed" };
+  }
+
+  const baseResumes: BaseResumeRow[] = (data ?? []).map((row) => ({
+    id: row.id as string,
+    user_id: row.user_id as string,
+    name: row.name as string,
+    latex: row.latex as string,
+    created_at: row.created_at as string,
+  }));
+
+  return { ok: true, baseResumes };
+}
+
+// ---------------------------------------------------------------------------
+// Delete a base resume
+// ---------------------------------------------------------------------------
+
+/**
+ * deleteBaseResume — delete a single base resume owned by the given user.
+ *
+ * Uses the anon client (RLS-enforced). The explicit `eq("user_id", userId)`
+ * filter provides a second isolation layer — a cross-user delete is a no-op
+ * at the DB level even if RLS were relaxed. The route then checks whether any
+ * row was actually deleted and returns 404 vs 200 honestly.
+ *
+ * Returns:
+ *   `{ ok: true; deleted: true }` — row found and deleted.
+ *   `{ ok: true; deleted: false }` — row not found (or owned by another user).
+ *   `{ ok: false; error: string }` — DB error; `error` is an error code only.
+ */
+export async function deleteBaseResume(
+  supabase: SupabaseClient,
+  id: string,
+  userId: string,
+): Promise<
+  | { ok: true; deleted: boolean }
+  | { ok: false; error: string }
+> {
+  // First, verify ownership under RLS so we can return 404 vs 200 honestly.
+  const { data: existing, error: fetchError } = await supabase
+    .from("base_resumes")
+    .select("id")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (fetchError) {
+    console.error("[db/tailorings] deleteBaseResume fetch failed:", fetchError.code);
+    return { ok: false, error: fetchError.code ?? "fetch_failed" };
+  }
+
+  if (!existing) {
+    // Row does not exist or belongs to another user — report as not found.
+    return { ok: true, deleted: false };
+  }
+
+  // Row is confirmed owned — proceed with the delete.
+  const { error: deleteError } = await supabase
+    .from("base_resumes")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (deleteError) {
+    console.error("[db/tailorings] deleteBaseResume delete failed:", deleteError.code);
+    return { ok: false, error: deleteError.code ?? "delete_failed" };
+  }
+
+  return { ok: true, deleted: true };
+}
+
+// ---------------------------------------------------------------------------
+// Fetch a tailoring's pdf_path for PDF signed-URL generation
+// ---------------------------------------------------------------------------
+
+/**
+ * getTailoringPdfPath — load the `pdf_path` for a single tailoring the user owns.
+ *
+ * Used by GET /api/tailorings/[id]/pdf to look up the storage path before
+ * generating a signed URL. The path itself is never returned in a URL or
+ * query string — it is used only server-side to call createSignedUrl.
+ *
+ * Returns:
+ *   `{ ok: true; pdf_path: string }` — ownership confirmed, path available.
+ *   `{ ok: true; pdf_path: null }` — row not found or not owned by this user.
+ *   `{ ok: false; error: string }` — DB error; `error` is an error code only.
+ */
+export async function getTailoringPdfPath(
+  supabase: SupabaseClient,
+  id: string,
+  userId: string,
+): Promise<
+  | { ok: true; pdf_path: string | null }
+  | { ok: false; error: string }
+> {
+  const { data, error } = await supabase
+    .from("tailorings")
+    .select("pdf_path")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[db/tailorings] getTailoringPdfPath failed:", error.code);
+    return { ok: false, error: error.code ?? "query_failed" };
+  }
+
+  if (!data) {
+    // Row not found or belongs to another user.
+    return { ok: true, pdf_path: null };
+  }
+
+  return { ok: true, pdf_path: (data.pdf_path as string | null) ?? null };
 }

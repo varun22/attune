@@ -237,7 +237,13 @@ editable name, and the two length questions. M9 (hardening + privacy review) is 
 done — verification-only, no code changes: semgrep `app/api` clean, no high/critical in
 `npm audit`, no provider/service key reachable from any client file, no resume/JD content
 in logs, weird/truncated/failing inputs all return clean typed errors (reviewer PASS, zero
-findings). Next up: M10 (full IA + premium pass). Supabase keys are in place.
+findings). M10 (full IA + premium pass) is also done:
+behind-auth dashboard (base-resume library + recent tailorings), history page, profile,
+public landing, shared nav shell, premium polish; backend account-data endpoints
+(`GET /api/base-resumes`, `DELETE /api/base-resumes/[id]`, `GET /api/tailorings/[id]/pdf`
+signed-URL). **All milestones M1–M10 complete (reviewer PASS).** Remaining work is the
+Varun-gated infra in §8.5 (apply migrations, redeploy compile service, confirm env, Vercel
+deploy) plus the §8.6 follow-ups. Supabase keys are in place.
 
 ### 8.1 — M7 data & persistence (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Migrations: `tailorings` table per §3 + RLS (`user_id = auth.uid()`). Add a
@@ -281,7 +287,7 @@ findings). Next up: M10 (full IA + premium pass). Supabase keys are in place.
   longer?) → posted to `/api/tailor`.
 - General user-friendliness pass on the tailoring screen.
 
-### 8.4 — M10 pages (FRONTEND + CODER for account data)
+### 8.4 — M10 pages (FRONTEND + CODER for account data) ✅ DONE (reviewer PASS 2026-06-24)
 - **IA (Q3 resolved — Varun 2026-06-24):** two surfaces — a **public landing page**
   (marketing/entry, no auth) AND a **behind-auth dashboard** (the user's saved base
   resumes, recent tailorings, "tailor from this base" entry point). **The behind-auth

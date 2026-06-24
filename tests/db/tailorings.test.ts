@@ -28,6 +28,9 @@ import {
   listTailorings,
   countBaseResumes,
   insertBaseResume,
+  listBaseResumes,
+  deleteBaseResume,
+  getTailoringPdfPath,
   MAX_BASE_RESUMES,
   type HistoryItem,
 } from "@/lib/db/tailorings";
@@ -472,6 +475,255 @@ describe("insertBaseResume", () => {
       // Must be the error code, not the verbose Postgres message.
       expect(result.error).toBe("42P01");
       expect(result.error).not.toContain("does not exist");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// listBaseResumes
+// ---------------------------------------------------------------------------
+
+describe("listBaseResumes", () => {
+  const userId = "user-list-br-1";
+
+  const sampleBaseResumes = [
+    {
+      id: "br-1",
+      user_id: userId,
+      name: "My Main Resume",
+      latex: "\\documentclass{article}",
+      created_at: "2026-06-24T10:00:00Z",
+    },
+    {
+      id: "br-2",
+      user_id: userId,
+      name: "Internship Resume",
+      latex: "\\documentclass[11pt]{article}",
+      created_at: "2026-06-23T09:00:00Z",
+    },
+  ];
+
+  /** makeBaseResumeListClient — chains: .select().eq().order() */
+  function makeBaseResumeListClient(
+    data: unknown[] | null,
+    error: { code: string; message: string } | null = null,
+  ): SupabaseClient {
+    return {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: () => Promise.resolve({ data, error }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it("returns ok:true with the base resumes array on success", async () => {
+    const client = makeBaseResumeListClient(sampleBaseResumes);
+    const result = await listBaseResumes(client, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.baseResumes).toHaveLength(2);
+      expect(result.baseResumes[0].name).toBe("My Main Resume");
+    }
+  });
+
+  it("includes latex in each base resume row", async () => {
+    const client = makeBaseResumeListClient(sampleBaseResumes);
+    const result = await listBaseResumes(client, userId);
+    if (result.ok) {
+      expect(result.baseResumes[0].latex).toContain("\\documentclass");
+    }
+  });
+
+  it("returns an empty array when the user has no base resumes", async () => {
+    const client = makeBaseResumeListClient([]);
+    const result = await listBaseResumes(client, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.baseResumes).toHaveLength(0);
+    }
+  });
+
+  it("returns ok:false on DB error", async () => {
+    const client = makeBaseResumeListClient(null, { code: "PGRST116", message: "conn refused" });
+    const result = await listBaseResumes(client, userId);
+    expect(result.ok).toBe(false);
+  });
+
+  it("error field carries error code, not raw Postgres message", async () => {
+    const client = makeBaseResumeListClient(
+      null,
+      { code: "42P01", message: "relation base_resumes does not exist" },
+    );
+    const result = await listBaseResumes(client, userId);
+    if (!result.ok) {
+      expect(result.error).toBe("42P01");
+      expect(result.error).not.toContain("does not exist");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// deleteBaseResume
+// ---------------------------------------------------------------------------
+
+describe("deleteBaseResume", () => {
+  const userId = "user-delete-br-1";
+  const resumeId = "br-to-delete-uuid";
+
+  /**
+   * makeDeleteClient — builds a client that handles the two-phase delete:
+   *   Phase 1: .select("id").eq(id).eq(user_id).maybeSingle() → ownership check
+   *   Phase 2: .delete().eq(id).eq(user_id) → actual delete
+   */
+  function makeDeleteClient(opts: {
+    existingRow: { id: string } | null;
+    fetchError?: { code: string; message: string } | null;
+    deleteError?: { code: string; message: string } | null;
+  }): SupabaseClient {
+    return {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: () =>
+                Promise.resolve({
+                  data: opts.existingRow,
+                  error: opts.fetchError ?? null,
+                }),
+            }),
+          }),
+        }),
+        delete: () => ({
+          eq: () => ({
+            eq: () =>
+              Promise.resolve({ error: opts.deleteError ?? null }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it("returns ok:true, deleted:true when the row is found and deleted", async () => {
+    const client = makeDeleteClient({ existingRow: { id: resumeId } });
+    const result = await deleteBaseResume(client, resumeId, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.deleted).toBe(true);
+    }
+  });
+
+  it("returns ok:true, deleted:false when the row is not found (no-op)", async () => {
+    const client = makeDeleteClient({ existingRow: null });
+    const result = await deleteBaseResume(client, resumeId, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.deleted).toBe(false);
+    }
+  });
+
+  it("returns ok:false on fetch error (phase 1)", async () => {
+    const client = makeDeleteClient({
+      existingRow: null,
+      fetchError: { code: "PGRST116", message: "connection refused" },
+    });
+    const result = await deleteBaseResume(client, resumeId, userId);
+    expect(result.ok).toBe(false);
+  });
+
+  it("returns ok:false on delete error (phase 2)", async () => {
+    const client = makeDeleteClient({
+      existingRow: { id: resumeId },
+      deleteError: { code: "23503", message: "fk violation" },
+    });
+    const result = await deleteBaseResume(client, resumeId, userId);
+    expect(result.ok).toBe(false);
+  });
+
+  it("error field carries error code, not raw Postgres message", async () => {
+    const client = makeDeleteClient({
+      existingRow: null,
+      fetchError: { code: "42P01", message: "relation base_resumes does not exist" },
+    });
+    const result = await deleteBaseResume(client, resumeId, userId);
+    if (!result.ok) {
+      expect(result.error).toBe("42P01");
+      expect(result.error).not.toContain("does not exist");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getTailoringPdfPath
+// ---------------------------------------------------------------------------
+
+describe("getTailoringPdfPath", () => {
+  const userId = "user-pdf-path-1";
+  const tailoringId = "tail-uuid-pdf";
+  const pdfPath = `${userId}/${tailoringId}.pdf`;
+
+  /** makePdfPathClient — chains: .select().eq().eq().maybeSingle() */
+  function makePdfPathClient(
+    data: { pdf_path: string } | null,
+    error: { code: string; message: string } | null = null,
+  ): SupabaseClient {
+    return {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: () => Promise.resolve({ data, error }),
+            }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it("returns ok:true with the pdf_path when the row is found and owned", async () => {
+    const client = makePdfPathClient({ pdf_path: pdfPath });
+    const result = await getTailoringPdfPath(client, tailoringId, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pdf_path).toBe(pdfPath);
+    }
+  });
+
+  it("returns ok:true with pdf_path:null when the row is not found (cross-user or missing)", async () => {
+    const client = makePdfPathClient(null);
+    const result = await getTailoringPdfPath(client, tailoringId, userId);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pdf_path).toBeNull();
+    }
+  });
+
+  it("returns ok:false on DB error", async () => {
+    const client = makePdfPathClient(null, { code: "PGRST116", message: "conn refused" });
+    const result = await getTailoringPdfPath(client, tailoringId, userId);
+    expect(result.ok).toBe(false);
+  });
+
+  it("error field carries error code, not raw Postgres message", async () => {
+    const client = makePdfPathClient(
+      null,
+      { code: "42P01", message: "relation tailorings does not exist" },
+    );
+    const result = await getTailoringPdfPath(client, tailoringId, userId);
+    if (!result.ok) {
+      expect(result.error).toBe("42P01");
+      expect(result.error).not.toContain("does not exist");
+    }
+  });
+
+  it("pdf_path is a storage key, not an HTTP URL", async () => {
+    const client = makePdfPathClient({ pdf_path: pdfPath });
+    const result = await getTailoringPdfPath(client, tailoringId, userId);
+    if (result.ok && result.pdf_path) {
+      expect(result.pdf_path).not.toMatch(/^https?:\/\//);
+      expect(result.pdf_path).toMatch(/\.pdf$/);
     }
   });
 });
