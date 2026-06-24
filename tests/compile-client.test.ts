@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { compile, startsWithPdfMagic } from "@/lib/compile/client";
+import { compile, startsWithPdfMagic, parsePageCount } from "@/lib/compile/client";
 import type { CompileClientConfig } from "@/lib/compile/client";
 
 // ---------------------------------------------------------------------------
@@ -305,5 +305,113 @@ describe("compile() — infrastructure errors throw", () => {
       vi.fn().mockRejectedValue(new TypeError("fetch failed"))
     );
     await expect(compile(GOOD_TEX, TEST_CONFIG)).rejects.toThrow("fetch failed");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M4: parsePageCount helper
+// ---------------------------------------------------------------------------
+
+describe("parsePageCount — M4 X-Page-Count header parsing", () => {
+  it("returns undefined for null (header absent — pre-redeploy compile service)", () => {
+    expect(parsePageCount(null)).toBeUndefined();
+  });
+
+  it("returns the integer value for a valid page count string", () => {
+    expect(parsePageCount("1")).toBe(1);
+    expect(parsePageCount("2")).toBe(2);
+    expect(parsePageCount("10")).toBe(10);
+  });
+
+  it("returns undefined for '0' (zero is not a valid page count)", () => {
+    expect(parsePageCount("0")).toBeUndefined();
+  });
+
+  it("returns undefined for negative values", () => {
+    expect(parsePageCount("-1")).toBeUndefined();
+  });
+
+  it("returns undefined for non-numeric strings", () => {
+    expect(parsePageCount("abc")).toBeUndefined();
+    expect(parsePageCount("")).toBeUndefined();
+  });
+
+  it("returns undefined for decimal values (must be integer)", () => {
+    expect(parsePageCount("1.5")).toBeUndefined();
+  });
+
+  it("returns undefined for Infinity / NaN strings", () => {
+    expect(parsePageCount("Infinity")).toBeUndefined();
+    expect(parsePageCount("NaN")).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M4: compile() returns pageCount from X-Page-Count header
+// ---------------------------------------------------------------------------
+
+describe("compile() — M4 pageCount in CompileResult", () => {
+  it("includes pageCount in ok:true result when X-Page-Count header is present", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Page-Count": "1",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pageCount).toBe(1);
+    }
+  });
+
+  it("pageCount is undefined when X-Page-Count header is absent (pre-redeploy)", async () => {
+    // Regular mockFetch — no X-Page-Count header.
+    mockFetch(200, FAKE_PDF, "application/pdf");
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pageCount).toBeUndefined();
+    }
+  });
+
+  it("pageCount is undefined when X-Page-Count header is '0'", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Page-Count": "0",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pageCount).toBeUndefined();
+    }
+  });
+
+  it("pageCount reflects multi-page count correctly", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Page-Count": "3",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pageCount).toBe(3);
+    }
   });
 });

@@ -14,6 +14,11 @@
  *   3. The exact output schema (XML tags) so the parser can extract results.
  *   4. The job description (cleaned and capped) so the model can target it.
  *   5. The encoded spans (id -> encoded text) for the model to rewrite.
+ *   6. (M4) Keyword targeting rules: weave JD keywords into EXPERIENCE/PROJECT
+ *      spans; touch SKILLS only occasionally when genuinely warranted; NEVER
+ *      delete existing skills/keywords from the SKILLS section.
+ *   7. (M4) Length control: optional sourceIsOnePage + targetLength parameters
+ *      thread into the prompt to guide wording density (tighten or expand).
  *
  * ## Design constraints
  *
@@ -73,6 +78,75 @@ export interface EncodedSpan {
 }
 
 /**
+ * LengthOptions — (M4) optional length-control parameters threaded into prompts.
+ *
+ * `sourceIsOnePage` — true when the user says the current resume is one page.
+ *                     Used to contextualise the model's decisions about density.
+ * `targetLength`    — desired output length:
+ *                     "one-page"  → instruct the model to tighten prose so the
+ *                                   resume stays/fits on one page.
+ *                     "longer"    → instruct the model to expand prose slightly
+ *                                   to fill a multi-page layout.
+ *                     undefined   → no length instruction (default behaviour).
+ *
+ * The model can ONLY affect length through wording — it must never add or
+ * remove LaTeX structure, sections, or environment commands.
+ */
+export interface LengthOptions {
+  sourceIsOnePage?: boolean;
+  targetLength?: "one-page" | "longer";
+}
+
+/**
+ * buildLengthInstruction — produce the optional length-control section text.
+ *
+ * Returns the instruction block string when `targetLength` is set, or an
+ * empty string when length control is not requested (so callers can spread
+ * conditionally without injecting blank lines).
+ *
+ * The model can ONLY affect length through wording — it must never add or
+ * remove LaTeX structure, sections, or environment commands.
+ *
+ * @internal
+ */
+function buildLengthInstruction(opts?: LengthOptions): string {
+  if (!opts?.targetLength) return "";
+
+  const { sourceIsOnePage, targetLength } = opts;
+
+  const sourceContext = sourceIsOnePage !== undefined
+    ? `The current resume is ${sourceIsOnePage ? "ONE page" : "MORE THAN ONE page"}.`
+    : "";
+
+  if (targetLength === "one-page") {
+    return [
+      "## LENGTH INSTRUCTION",
+      "",
+      ...(sourceContext ? [sourceContext, ""] : []),
+      "The output resume MUST fit on ONE page.",
+      "To achieve this, tighten the prose in your rewrites:",
+      "- Use more concise phrasing — remove filler words and redundant qualifiers.",
+      "- Prefer shorter, punchier sentences over long descriptive ones.",
+      "- Prioritise the most impactful achievements; condense or combine minor points.",
+      "You may ONLY affect length through wording. NEVER remove LaTeX structure, sections, items, or commands.",
+    ].join("\n");
+  }
+
+  // targetLength === "longer"
+  return [
+    "## LENGTH INSTRUCTION",
+    "",
+    ...(sourceContext ? [sourceContext, ""] : []),
+    "The output resume should span MORE THAN ONE page.",
+    "To achieve this, expand the prose in your rewrites:",
+    "- Elaborate on key achievements with concrete details, metrics, or context.",
+    "- Expand concise bullet points into fuller descriptions where it adds value.",
+    "- Use richer, more descriptive language — but only to describe real content.",
+    "You may ONLY affect length through wording. NEVER add new LaTeX structure, sections, items, or commands.",
+  ].join("\n");
+}
+
+/**
  * buildSpanPrompt - construct the model prompt for the primary span-substitution
  * path (D1). Returns the complete prompt string.
  *
@@ -81,14 +155,19 @@ export interface EncodedSpan {
  *   2. Treat sentinel tokens as literal markup (immutability instruction).
  *   3. Return results in the exact tag-delimited schema.
  *   4. Keep rewrites concise and targeted to the job description.
+ *   5. (M4) Weave JD keywords into EXPERIENCE and PROJECT spans; touch SKILLS
+ *      only occasionally; NEVER delete existing skills/keywords from SKILLS.
+ *   6. (M4) Tighten or expand PROSE based on optional length control parameters.
  *
  * @param encodedSpans   Array of { id, encodedText } -- spans already encoded.
  * @param jobDescription Raw job description text (cleaned inside this function).
+ * @param lengthOptions  Optional length-control parameters (M4).
  * @returns              The complete prompt string to send to the model.
  */
 export function buildSpanPrompt(
   encodedSpans: EncodedSpan[],
   jobDescription: string,
+  lengthOptions?: LengthOptions,
 ): string {
   const cleanedJD = cleanJobDescription(jobDescription);
 
@@ -105,6 +184,9 @@ export function buildSpanPrompt(
         .join("\n")
     : '<span id="S1">rewritten text for S1</span>';
 
+  // Build the optional length instruction block.
+  const lengthInstruction = buildLengthInstruction(lengthOptions);
+
   const lines: string[] = [
     "You are a professional resume writer. Your task is to rewrite the resume text spans below to better target the provided job description.",
     "",
@@ -118,7 +200,19 @@ export function buildSpanPrompt(
     "",
     "Violating this rule makes the resume dishonest. Do not do it.",
     "",
-    "### Rule 2: SENTINEL TOKEN IMMUTABILITY (structural, not optional)",
+    "### Rule 2: KEYWORD TARGETING STRATEGY",
+    "Weave JD-relevant keywords naturally into EXPERIENCE and PROJECT spans where they accurately describe the existing work.",
+    "For spans that belong to a SKILLS section:",
+    "- You may add a genuinely relevant skill only if it is clearly supported by the rest of the resume content.",
+    "- You MUST NEVER remove or delete any existing skill or keyword that is already present in a SKILLS span.",
+    "- Only touch SKILLS spans occasionally — when a specific addition is clearly warranted. When in doubt, leave SKILLS spans unchanged.",
+    "",
+    "### Rule 3: KEYWORD SELECTION (for the <keywords> output)",
+    "The <keywords> output must list 5-10 specific, high-signal terms from the job description that your rewrites actually target.",
+    "Prefer concrete technical skills, tools, and domain terms over generic adjectives (e.g. prefer 'Kubernetes' over 'excellent').",
+    "Only include a keyword if at least one span rewrite meaningfully targets it.",
+    "",
+    "### Rule 4: SENTINEL TOKEN IMMUTABILITY (structural, not optional)",
     `Some span texts contain special 2-character marker sequences that encode LaTeX structure.`,
     `Each marker is the character "${SENTINEL}" (a single special glyph) followed by exactly one letter.`,
     `The two markers you may encounter are:`,
@@ -129,8 +223,8 @@ export function buildSpanPrompt(
     "exactly and never alter, remove, reorder, or add them. These markers are not prose --",
     "they are structural placeholders for LaTeX commands. Altering them WILL break the document.",
     "",
-    "### Rule 3: NEVER TYPE A BACKSLASH — WRITE SPECIAL CHARACTERS AS PLAIN TEXT",
-    "Every real LaTeX backslash in the text has ALREADY been replaced by the markers in Rule 2.",
+    "### Rule 5: NEVER TYPE A BACKSLASH — WRITE SPECIAL CHARACTERS AS PLAIN TEXT",
+    "Every real LaTeX backslash in the text has ALREADY been replaced by the markers in Rule 4.",
     "You must therefore NEVER type a backslash character (\\) yourself, for any reason.",
     "Write special characters as ordinary literal characters — the system escapes them",
     "automatically AFTER you respond. Do NOT add a backslash before any of them:",
@@ -144,7 +238,7 @@ export function buildSpanPrompt(
     "You MUST NOT introduce any new LaTeX commands (e.g. \\textbf{}, \\emph{}, \\textit{}) that",
     "are NOT already present in the original span text. Rewrite prose only — do not add markup.",
     "",
-    "### Rule 4: OUTPUT FORMAT (exact tags required)",
+    "### Rule 6: OUTPUT FORMAT (exact tags required)",
     "You MUST return your response in EXACTLY this format -- no prose before <spans>, no extra text after </keywords>:",
     "",
     "<spans>",
@@ -157,9 +251,10 @@ export function buildSpanPrompt(
     "- The <span> closing tag is </span> -- do NOT omit it or truncate it.",
     "- The </spans> closing tag MUST appear after all span entries.",
     "- The <keywords> block MUST appear after </spans> and MUST have a </keywords> closing tag.",
-    "- Keywords are a comma-separated list of 5-10 skills/terms from the JD that your rewrites target.",
+    "- Keywords are a comma-separated list of 5-10 specific skills/tools/terms from the JD that your rewrites target.",
     "- Do NOT nest tags or add XML attributes other than id=\"...\" on <span>.",
     "",
+    ...(lengthInstruction ? ["---", "", lengthInstruction, ""] : []),
     "---",
     "",
     "## JOB DESCRIPTION",
@@ -194,17 +289,22 @@ export function buildSpanPrompt(
  * The model receives the entire encoded document body and must return it
  * rewritten inside <latex>...</latex> tags.
  *
- * The same no-fabrication and immutability rules apply.
+ * The same no-fabrication, keyword-targeting, and immutability rules apply.
  *
  * @param encodedBody    Full LaTeX body, already encoded with encode().
  * @param jobDescription Raw job description text (cleaned inside this function).
+ * @param lengthOptions  Optional length-control parameters (M4).
  * @returns              The complete prompt string.
  */
 export function buildLatexPrompt(
   encodedBody: string,
   jobDescription: string,
+  lengthOptions?: LengthOptions,
 ): string {
   const cleanedJD = cleanJobDescription(jobDescription);
+
+  // Build the optional length instruction block.
+  const lengthInstruction = buildLengthInstruction(lengthOptions);
 
   const lines: string[] = [
     "You are a professional resume writer. Your task is to rewrite the LaTeX resume body below to better target the provided job description.",
@@ -219,7 +319,19 @@ export function buildLatexPrompt(
     "",
     "Violating this rule makes the resume dishonest. Do not do it.",
     "",
-    "### Rule 2: SENTINEL TOKEN IMMUTABILITY (structural, not optional)",
+    "### Rule 2: KEYWORD TARGETING STRATEGY",
+    "Weave JD-relevant keywords naturally into EXPERIENCE and PROJECT sections where they accurately describe the existing work.",
+    "For SKILLS sections:",
+    "- You may add a genuinely relevant skill only if it is clearly supported by the rest of the resume content.",
+    "- You MUST NEVER remove or delete any existing skill or keyword from the SKILLS section.",
+    "- Only modify SKILLS content occasionally — when a specific addition is clearly warranted. When in doubt, leave the SKILLS section unchanged.",
+    "",
+    "### Rule 3: KEYWORD SELECTION (for the <keywords> output)",
+    "The <keywords> output must list 5-10 specific, high-signal terms from the job description that your rewrites actually target.",
+    "Prefer concrete technical skills, tools, and domain terms over generic adjectives.",
+    "Only include a keyword if at least one rewrite in the document meaningfully targets it.",
+    "",
+    "### Rule 4: SENTINEL TOKEN IMMUTABILITY (structural, not optional)",
     `The document text contains special 2-character marker sequences that encode LaTeX structure.`,
     `Each marker is the character "${SENTINEL}" (a single special glyph) followed by exactly one letter.`,
     `The two markers you may encounter are:`,
@@ -230,8 +342,8 @@ export function buildLatexPrompt(
     "exactly and never alter, remove, reorder, or add them. LaTeX structure depends on these markers.",
     "Altering them WILL break the document.",
     "",
-    "### Rule 3: NEVER TYPE A BACKSLASH — WRITE SPECIAL CHARACTERS AS PLAIN TEXT",
-    "Every real LaTeX backslash in the document has ALREADY been replaced by the markers in Rule 2.",
+    "### Rule 5: NEVER TYPE A BACKSLASH — WRITE SPECIAL CHARACTERS AS PLAIN TEXT",
+    "Every real LaTeX backslash in the document has ALREADY been replaced by the markers in Rule 4.",
     "You must therefore NEVER type a backslash character (\\) yourself, for any reason.",
     "Write special characters as ordinary literal characters — the system escapes them",
     "automatically AFTER you respond. Do NOT add a backslash before any of them:",
@@ -242,13 +354,13 @@ export function buildLatexPrompt(
     "  _ : write a plain _ (NOT \\_)",
     "Adding your own backslash WILL corrupt the document. Leave ALL escaping to the system.",
     "",
-    "### Rule 4: LATEX STRUCTURE IS IMMUTABLE",
+    "### Rule 6: LATEX STRUCTURE IS IMMUTABLE",
     "You may ONLY rewrite natural-language text spans (the human-readable prose inside LaTeX commands). You MUST NOT:",
     "- Add, remove, or reorder LaTeX commands, environments, or braces.",
     "- Change any macro names, package options, or preamble content.",
     "- Alter \\section{}, \\resumeSubheading{}, or other structural commands.",
     "",
-    "### Rule 5: OUTPUT FORMAT (exact tags required)",
+    "### Rule 7: OUTPUT FORMAT (exact tags required)",
     "Return ONLY:",
     "",
     "<latex>",
@@ -259,6 +371,7 @@ export function buildLatexPrompt(
     "- Do NOT add prose before <latex> or after </keywords>.",
     "- The </latex> closing tag MUST appear. The </keywords> closing tag MUST appear.",
     "",
+    ...(lengthInstruction ? ["---", "", lengthInstruction, ""] : []),
     "---",
     "",
     "## JOB DESCRIPTION",

@@ -62,6 +62,7 @@ import {
   buildLatexPrompt,
   buildRepairPrompt,
   type EncodedSpan,
+  type LengthOptions,
 } from "@/lib/tailor/prompt";
 import { parseSpans, parseLatex } from "@/lib/latex/parse";
 
@@ -142,11 +143,18 @@ export class MockTailorProvider implements TailorProvider {
   async tailorResume(input: TailorInput): Promise<TailorOutput> {
     this._tailorCallCount++;
 
+    // Extract optional M4 length-control options.
+    const lengthOptions: LengthOptions = {
+      sourceIsOnePage: input.sourceIsOnePage,
+      targetLength: input.targetLength,
+    };
+
     if (input.resumeSpans !== undefined) {
       return this._handleSpanPath(
         input.resumeSpans,
         input.jobDescription,
         this._shouldEmitCorruptSentinel(),
+        lengthOptions,
       );
     }
     // Tier-2 fallback: resumeBody is defined (discriminated union guarantees this).
@@ -155,6 +163,7 @@ export class MockTailorProvider implements TailorProvider {
       input.resumeBody as string,
       input.jobDescription,
       this._shouldEmitCorruptSentinel(),
+      lengthOptions,
     );
   }
 
@@ -255,6 +264,7 @@ export class MockTailorProvider implements TailorProvider {
     resumeSpans: ResumeSpan[],
     jobDescription: string,
     corruptSentinel = false,
+    lengthOptions?: LengthOptions,
   ): TailorOutput {
     // Step 1: Encode each span's text.
     const encodedSpans: EncodedSpan[] = resumeSpans.map((span) => ({
@@ -265,7 +275,9 @@ export class MockTailorProvider implements TailorProvider {
     // Step 2: Build the prompt (exercises the real prompt builder).
     // We don't actually send it anywhere — the mock synthesises the response.
     // Building it ensures prompt.ts is exercised and any errors surface here.
-    buildSpanPrompt(encodedSpans, jobDescription);
+    // M4: length options are threaded through so the prompt-builder is exercised
+    // with length instructions when they are present.
+    buildSpanPrompt(encodedSpans, jobDescription, lengthOptions);
 
     // Step 3: Synthesise a model response.
     // The mock "rewrites" each span by prepending "[TAILORED] " to its decoded
@@ -313,12 +325,14 @@ export class MockTailorProvider implements TailorProvider {
     resumeBody: string, // guaranteed non-undefined by discriminated union
     jobDescription: string,
     corruptSentinel = false,
+    lengthOptions?: LengthOptions,
   ): TailorOutput {
     // Step 1: Encode the body.
     const encodedBody = encode(resumeBody);
 
     // Step 2: Build the prompt (exercises the real prompt builder).
-    buildLatexPrompt(encodedBody, jobDescription);
+    // M4: length options are threaded through so the prompt-builder is exercised.
+    buildLatexPrompt(encodedBody, jobDescription, lengthOptions);
 
     // Step 3: Synthesise a model response — prefix a comment to the body.
     const rewrittenEncoded = encode(`% [TAILORED]\n${resumeBody}`);

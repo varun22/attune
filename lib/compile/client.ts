@@ -105,7 +105,13 @@ export async function compile(
       );
     }
 
-    return { ok: true, pdfBytes };
+    // M4: Parse the X-Page-Count header (optional — the header is only present
+    // after the compile-service is redeployed with the M4 changes). When the
+    // header is absent or unparseable, pageCount is left undefined and the
+    // caller skips the page-count re-pass gracefully.
+    const pageCount = parsePageCount(response.headers.get("X-Page-Count"));
+
+    return { ok: true, pdfBytes, pageCount };
   }
 
   if (response.status === 422) {
@@ -140,4 +146,24 @@ export function startsWithPdfMagic(bytes: Uint8Array): boolean {
     bytes[2] === 0x44 && // D
     bytes[3] === 0x46 // F
   );
+}
+
+/**
+ * parsePageCount — parse the X-Page-Count response header value.
+ *
+ * M4: The compile service sets this header to an integer page count on
+ * successful compiles (after the M4 redeploy). The caller uses it for the
+ * one-shot page-count re-pass.
+ *
+ * Returns undefined when:
+ *   - The header is absent (before the M4 compile-service redeploy).
+ *   - The value is not a finite positive integer.
+ *
+ * Exported for unit testing.
+ */
+export function parsePageCount(headerValue: string | null): number | undefined {
+  if (headerValue === null) return undefined;
+  const n = Number(headerValue);
+  if (!Number.isFinite(n) || n < 1 || !Number.isInteger(n)) return undefined;
+  return n;
 }

@@ -343,3 +343,91 @@ class TestAuthorisedHelper:
 
     def test_bearer_prefix_only_returns_false(self):
         assert server._authorised("Bearer ") is False
+
+
+# ---------------------------------------------------------------------------
+# M4: X-Page-Count header tests
+# ---------------------------------------------------------------------------
+
+class TestPageCountHeader:
+    """M4: Verify that the X-Page-Count response header is set on successful
+    compiles and that _count_pdf_pages works correctly.
+    """
+
+    def test_x_page_count_header_present_on_success(self, client):
+        """A successful compile includes an X-Page-Count header when pages > 0."""
+        # Build a fake PDF with two /Type /Page entries to simulate a 2-page doc.
+        fake_pdf = b"%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF"
+        with patch.object(server, "_compile_tex", return_value=(fake_pdf, "ok log")):
+            resp = client.post(
+                "/compile",
+                json={"tex": GOOD_TEX},
+                headers=_auth_headers(),
+            )
+        assert resp.status_code == 200
+        assert "X-Page-Count" in resp.headers
+        assert resp.headers["X-Page-Count"] == "2"
+
+    def test_x_page_count_header_absent_when_count_is_zero(self, client):
+        """If page count is 0 (unrecognised PDF structure), the header is omitted."""
+        # A PDF with no /Type /Page entries.
+        fake_pdf = b"%PDF-1.4\n%%EOF"
+        with patch.object(server, "_compile_tex", return_value=(fake_pdf, "ok log")):
+            resp = client.post(
+                "/compile",
+                json={"tex": GOOD_TEX},
+                headers=_auth_headers(),
+            )
+        assert resp.status_code == 200
+        assert "X-Page-Count" not in resp.headers
+
+    def test_x_page_count_header_absent_on_compile_failure(self, client):
+        """A 422 failure response must NOT carry an X-Page-Count header."""
+        with patch.object(server, "_compile_tex", return_value=(None, FAKE_LOG)):
+            resp = client.post(
+                "/compile",
+                json={"tex": BROKEN_TEX},
+                headers=_auth_headers(),
+            )
+        assert resp.status_code == 422
+        assert "X-Page-Count" not in resp.headers
+
+    def test_x_page_count_matches_actual_page_entries(self, client):
+        """Header value equals the count of /Type /Page entries in the PDF."""
+        # 3 page entries.
+        fake_pdf = b"%PDF-1.4\n/Type /Page\n/Type /Page\n/Type /Page\n%%EOF"
+        with patch.object(server, "_compile_tex", return_value=(fake_pdf, "ok log")):
+            resp = client.post(
+                "/compile",
+                json={"tex": GOOD_TEX},
+                headers=_auth_headers(),
+            )
+        assert resp.status_code == 200
+        assert resp.headers.get("X-Page-Count") == "3"
+
+
+class TestCountPdfPages:
+    """Unit tests for _count_pdf_pages without the HTTP layer."""
+
+    def test_two_page_entries(self):
+        pdf = b"/Type /Page\n/Type /Page\n"
+        assert server._count_pdf_pages(pdf) == 2
+
+    def test_one_page_entry(self):
+        pdf = b"%PDF-1.4\n/Type /Page\n%%EOF"
+        assert server._count_pdf_pages(pdf) == 1
+
+    def test_no_page_entries_returns_zero(self):
+        pdf = b"%PDF-1.4\n%%EOF"
+        assert server._count_pdf_pages(pdf) == 0
+
+    def test_type_page_with_no_space(self):
+        """Both '/Type /Page' and '/Type/Page' should match."""
+        pdf = b"/Type/Page\n"
+        assert server._count_pdf_pages(pdf) == 1
+
+    def test_empty_bytes_returns_zero(self):
+        assert server._count_pdf_pages(b"") == 0
+
+    def test_non_pdf_bytes_returns_zero(self):
+        assert server._count_pdf_pages(b"hello world") == 0

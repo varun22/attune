@@ -51,6 +51,7 @@ import {
   buildLatexPrompt,
   buildRepairPrompt,
   type EncodedSpan,
+  type LengthOptions,
 } from "@/lib/tailor/prompt";
 import { parseSpans, parseLatex } from "@/lib/latex/parse";
 
@@ -91,12 +92,18 @@ export class GeminiTailorProvider implements TailorProvider {
   }
 
   async tailorResume(input: TailorInput): Promise<TailorOutput> {
+    // Extract optional M4 length-control options (present on both union branches).
+    const lengthOptions = {
+      sourceIsOnePage: input.sourceIsOnePage,
+      targetLength: input.targetLength,
+    };
+
     if (input.resumeSpans !== undefined) {
-      return this._handleSpanPath(input.resumeSpans, input.jobDescription);
+      return this._handleSpanPath(input.resumeSpans, input.jobDescription, lengthOptions);
     }
     // The `as string` cast is safe: discriminated union guarantees resumeBody
     // is required when resumeSpans is absent.
-    return this._handleBodyPath(input.resumeBody as string, input.jobDescription);
+    return this._handleBodyPath(input.resumeBody as string, input.jobDescription, lengthOptions);
   }
 
   // ---------------------------------------------------------------------------
@@ -106,6 +113,7 @@ export class GeminiTailorProvider implements TailorProvider {
   private async _handleSpanPath(
     resumeSpans: NonNullable<TailorInput["resumeSpans"]>,
     jobDescription: string,
+    lengthOptions?: LengthOptions,
   ): Promise<TailorOutput> {
     // Step 1: Encode each span's text (INVARIANT §5.1).
     const encodedSpans: EncodedSpan[] = resumeSpans.map((span) => ({
@@ -113,8 +121,8 @@ export class GeminiTailorProvider implements TailorProvider {
       encodedText: encode(span.text),
     }));
 
-    // Step 2: Build the prompt.
-    const prompt = buildSpanPrompt(encodedSpans, jobDescription);
+    // Step 2: Build the prompt (M4: thread length options into the prompt).
+    const prompt = buildSpanPrompt(encodedSpans, jobDescription, lengthOptions);
 
     // Step 3: Call the model.
     const rawOutput = await this._callModel(prompt);
@@ -145,12 +153,13 @@ export class GeminiTailorProvider implements TailorProvider {
   private async _handleBodyPath(
     resumeBody: string,
     jobDescription: string,
+    lengthOptions?: LengthOptions,
   ): Promise<TailorOutput> {
     // Step 1: Encode the body (INVARIANT §5.1).
     const encodedBody = encode(resumeBody);
 
-    // Step 2: Build the prompt.
-    const prompt = buildLatexPrompt(encodedBody, jobDescription);
+    // Step 2: Build the prompt (M4: thread length options into the prompt).
+    const prompt = buildLatexPrompt(encodedBody, jobDescription, lengthOptions);
 
     // Step 3: Call the model.
     const rawOutput = await this._callModel(prompt);

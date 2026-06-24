@@ -135,17 +135,30 @@ export interface ResumeSpan {
  * TailorInput — input to the provider's `tailorResume` function.
  * Exactly one of `resumeSpans` (D1 span-substitution path) or `resumeBody`
  * (tier-2 full-doc fallback) must be provided.
+ *
+ * M4 additions:
+ * `sourceIsOnePage` and `targetLength` are threaded from the API request into
+ * the prompt builder via the provider seam. Both are optional; existing callers
+ * and tests that omit them get the same behaviour as before M4.
  */
 export type TailorInput =
   | {
       resumeSpans: ResumeSpan[];
       resumeBody?: never;
       jobDescription: string;
+      /** M4 — optional length-control parameters. */
+      sourceIsOnePage?: boolean;
+      /** M4 — optional length-control parameters. */
+      targetLength?: "one-page" | "longer";
     }
   | {
       resumeSpans?: never;
       resumeBody: string;
       jobDescription: string;
+      /** M4 — optional length-control parameters. */
+      sourceIsOnePage?: boolean;
+      /** M4 — optional length-control parameters. */
+      targetLength?: "one-page" | "longer";
     };
 
 /**
@@ -250,9 +263,15 @@ export interface CompileFailure {
 
 /**
  * CompileResult — discriminated union used by lib/compile/client.ts callers.
+ *
+ * M4: The success branch carries an optional `pageCount` (parsed from the
+ * `X-Page-Count` response header added in the M4 compile-service update).
+ * It is optional so callers continue to work before the compile-service redeploy
+ * brings the header live — a missing header just leaves `pageCount` undefined
+ * and the page-count re-pass in /api/tailor is skipped gracefully.
  */
 export type CompileResult =
-  | { ok: true; pdfBytes: Uint8Array }
+  | { ok: true; pdfBytes: Uint8Array; pageCount?: number }
   | { ok: false; error: string; log: string };
 
 // ---------------------------------------------------------------------------
@@ -275,18 +294,29 @@ export type GetJobDescriptionInput =
 /**
  * TailorApiRequest — the JSON body POSTed to /api/tailor.
  *
- * `latex`  — the full LaTeX source of the user's resume.
- * `jd`     — the raw job description text (v1: text-only; v2 will add URL).
- * `name`   — optional display name for this tailoring. When blank or absent
- *            the route defaults to "Resume N" where N = per-user count + 1.
+ * `latex`           — the full LaTeX source of the user's resume.
+ * `jd`              — the raw job description text (v1: text-only; v2 will add URL).
+ * `name`            — optional display name for this tailoring. When blank or absent
+ *                    the route defaults to "Resume N" where N = per-user count + 1.
+ * `sourceIsOnePage` — (M4) true if the user's current resume fits on one page.
+ *                    Threads into the prompt to guide wording density.
+ * `targetLength`    — (M4) desired output length. "one-page" instructs the model to
+ *                    tighten prose; "longer" instructs it to expand. When absent the
+ *                    model makes no specific length adjustment. Also gates the M4
+ *                    post-compile page-count re-pass (skipped when absent).
  *
  * All fields are validated server-side with zod before use. Neither latex nor
  * jd is ever written to logs, URLs, query strings, or analytics (privacy).
+ *
+ * `sourceIsOnePage` and `targetLength` are OPTIONAL so existing callers/tests
+ * that omit them continue to work without modification.
  */
 export interface TailorApiRequest {
   latex: string;
   jd: string;
   name?: string;
+  sourceIsOnePage?: boolean;
+  targetLength?: "one-page" | "longer";
 }
 
 /**

@@ -27,7 +27,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { buildSpanPrompt, buildLatexPrompt, type EncodedSpan } from "@/lib/tailor/prompt";
+import { buildSpanPrompt, buildLatexPrompt, type EncodedSpan, type LengthOptions } from "@/lib/tailor/prompt";
 import { encode, SENTINEL, BKSL_TOKEN, ESC_TOKEN } from "@/lib/latex/encode";
 
 // ---------------------------------------------------------------------------
@@ -300,6 +300,206 @@ describe("JD cleaning", () => {
   it("is deterministic — same JD + spans always produce same prompt", () => {
     const p1 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
     const p2 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    expect(p1).toBe(p2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M4 Part 1: Keyword targeting rules
+// ---------------------------------------------------------------------------
+
+describe("M4 keyword targeting — EXPERIENCE/PROJECT priority (buildSpanPrompt)", () => {
+  it("instructs the model to weave keywords into EXPERIENCE and PROJECT spans", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const upper = prompt.toUpperCase();
+    // Must mention EXPERIENCE and/or PROJECT as the primary target sections.
+    expect(upper).toMatch(/EXPERIENCE|PROJECT/);
+  });
+
+  it("indicates SKILLS section should only be touched occasionally", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    // Must mention SKILLS with hedging language ("occasionally" or "when in doubt"
+    // or "only" or "warranted").
+    expect(lower).toMatch(/skills/);
+    expect(lower).toMatch(/occasionally|when in doubt|only.*skill|warranted/);
+  });
+
+  it("contains the hard rule: NEVER delete or remove existing skills", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const upper = prompt.toUpperCase();
+    // The rule must explicitly say NEVER REMOVE / NEVER DELETE existing skills.
+    expect(upper).toMatch(/NEVER.*REMOVE|NEVER.*DELETE|MUST NEVER REMOVE|MUST NEVER DELETE/);
+  });
+
+  it("instructs model to add a skill only when genuinely warranted (not arbitrarily)", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    // The prompt should say something like "only if ... clearly warranted/supported".
+    expect(lower).toMatch(/clearly.*warranted|clearly.*supported|genuinely.*warrant/);
+  });
+});
+
+describe("M4 keyword targeting — SKILLS non-deletion (buildLatexPrompt)", () => {
+  it("instructs model to NEVER remove existing skills from SKILLS section", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const upper = prompt.toUpperCase();
+    expect(upper).toMatch(/NEVER.*REMOVE|NEVER.*DELETE|MUST NEVER REMOVE|MUST NEVER DELETE/);
+  });
+
+  it("indicates SKILLS section should only be modified occasionally", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/skills/);
+    expect(lower).toMatch(/occasionally|when in doubt|only.*skill|warranted/);
+  });
+});
+
+describe("M4 keyword targeting — keyword selection tightening", () => {
+  it("buildSpanPrompt instructs model to prefer specific/high-signal keywords", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    // Must mention preferring specific terms over generic ones.
+    expect(lower).toMatch(/specific|high.signal|concrete|prefer.*skill|tool|domain/);
+  });
+
+  it("buildLatexPrompt instructs model to prefer specific/high-signal keywords", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/specific|high.signal|concrete|prefer.*skill|tool|domain/);
+  });
+
+  it("buildSpanPrompt says only include a keyword if at least one rewrite targets it", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    // "only include a keyword if ... meaningfully targets it"
+    expect(lower).toMatch(/only include|only.*if.*target|meaningfully target/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M4 Part 2: Length control — buildSpanPrompt
+// ---------------------------------------------------------------------------
+
+describe("M4 length control — no length instruction when absent", () => {
+  it("buildSpanPrompt without length options does NOT include a LENGTH INSTRUCTION section", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const upper = prompt.toUpperCase();
+    // When no length options are provided, no length instruction should appear.
+    expect(upper).not.toMatch(/## LENGTH INSTRUCTION/);
+  });
+
+  it("buildLatexPrompt without length options does NOT include a LENGTH INSTRUCTION section", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const upper = prompt.toUpperCase();
+    expect(upper).not.toMatch(/## LENGTH INSTRUCTION/);
+  });
+});
+
+describe("M4 length control — one-page instruction (buildSpanPrompt)", () => {
+  const onePageOpts: LengthOptions = { targetLength: "one-page" };
+
+  it("includes a LENGTH INSTRUCTION section when targetLength is one-page", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, onePageOpts);
+    expect(prompt.toUpperCase()).toMatch(/## LENGTH INSTRUCTION/);
+  });
+
+  it("instructs the model to tighten prose for one-page target", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, onePageOpts);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/tighten|concise|shorter|condense/);
+  });
+
+  it("mentions ONE page in the one-page instruction", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, onePageOpts);
+    expect(prompt.toUpperCase()).toMatch(/ONE PAGE/);
+  });
+
+  it("does NOT say 'expand' or 'longer' in the one-page instruction section", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, onePageOpts);
+    // Isolate the LENGTH INSTRUCTION section (everything after the header).
+    const lengthIdx = prompt.toUpperCase().indexOf("## LENGTH INSTRUCTION");
+    const lengthSection = prompt.slice(lengthIdx, lengthIdx + 600).toLowerCase();
+    // The length section should not instruct expansion (that's for "longer").
+    expect(lengthSection).not.toMatch(/expand.*longer/);
+  });
+});
+
+describe("M4 length control — longer instruction (buildSpanPrompt)", () => {
+  const longerOpts: LengthOptions = { targetLength: "longer" };
+
+  it("includes a LENGTH INSTRUCTION section when targetLength is longer", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, longerOpts);
+    expect(prompt.toUpperCase()).toMatch(/## LENGTH INSTRUCTION/);
+  });
+
+  it("instructs the model to expand prose for longer target", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, longerOpts);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/expand|elaborate|fuller|more.*detail/);
+  });
+
+  it("mentions multiple pages / more than one in the longer instruction", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, longerOpts);
+    const upper = prompt.toUpperCase();
+    expect(upper).toMatch(/MORE THAN ONE PAGE|MULTI.*PAGE|SPAN.*PAGE/);
+  });
+});
+
+describe("M4 length control — sourceIsOnePage threading", () => {
+  it("includes source-page context in the prompt when sourceIsOnePage is true", () => {
+    const opts: LengthOptions = { sourceIsOnePage: true, targetLength: "one-page" };
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, opts);
+    const upper = prompt.toUpperCase();
+    // The prompt should describe the source as one page.
+    expect(upper).toMatch(/ONE PAGE/);
+  });
+
+  it("includes source-page context in the prompt when sourceIsOnePage is false", () => {
+    const opts: LengthOptions = { sourceIsOnePage: false, targetLength: "longer" };
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, opts);
+    const upper = prompt.toUpperCase();
+    // The prompt should describe the source as more than one page.
+    expect(upper).toMatch(/MORE THAN ONE PAGE/);
+  });
+
+  it("length instruction is still included when sourceIsOnePage is not provided", () => {
+    const opts: LengthOptions = { targetLength: "one-page" };
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, opts);
+    expect(prompt.toUpperCase()).toMatch(/## LENGTH INSTRUCTION/);
+  });
+});
+
+describe("M4 length control — immutability constraint in length section", () => {
+  it("one-page instruction says wording only, not structural changes", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, { targetLength: "one-page" });
+    const lower = prompt.toLowerCase();
+    // Must include a caveat that structure must not be removed.
+    expect(lower).toMatch(/never.*remov.*latex|never.*remov.*struct|only.*affect.*length.*word/);
+  });
+
+  it("longer instruction says wording only, not structural additions", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD, { targetLength: "longer" });
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/never.*add.*latex|never.*add.*struct|only.*affect.*length.*word/);
+  });
+});
+
+describe("M4 length control — buildLatexPrompt also accepts length options", () => {
+  it("includes LENGTH INSTRUCTION section in latex prompt when targetLength is set", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD, { targetLength: "one-page" });
+    expect(prompt.toUpperCase()).toMatch(/## LENGTH INSTRUCTION/);
+  });
+
+  it("does NOT include LENGTH INSTRUCTION when targetLength is absent for latex prompt", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    expect(prompt.toUpperCase()).not.toMatch(/## LENGTH INSTRUCTION/);
+  });
+
+  it("length control is deterministic in latex prompt", () => {
+    const opts: LengthOptions = { sourceIsOnePage: true, targetLength: "one-page" };
+    const p1 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD, opts);
+    const p2 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD, opts);
     expect(p1).toBe(p2);
   });
 });

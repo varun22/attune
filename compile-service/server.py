@@ -29,6 +29,21 @@ Stateless guarantee:
   Each request creates a unique temp directory under /tmp, compiles there,
   reads the PDF bytes into memory, and deletes the directory (even on error).
   Nothing is written to persistent storage.
+
+M4 page-count header (X-Page-Count):
+  On a successful compile the response includes an X-Page-Count header with
+  the integer page count of the produced PDF. This is parsed by the client
+  (lib/compile/client.ts) for the post-compile length re-pass added in M4.
+
+  Page count is derived by counting the number of "/Page\n" dictionary entries
+  in the PDF byte stream using a lightweight regex scan — no external library
+  needed. This scan is conservative (false negatives yield page count 0 /
+  unknown rather than a spurious count) and is only used as a soft signal for
+  the re-pass; it is never user-visible.
+
+  DEPLOY GATE: this header is new in M4. The client gracefully handles its
+  absence (missing header → pageCount undefined → re-pass skipped) so the
+  service can be deployed without blocking the existing pipeline.
 """
 
 from __future__ import annotations
@@ -37,6 +52,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -176,6 +192,41 @@ def _compile_tex(tex_source: str) -> tuple[bytes | None, str]:
 
 
 # ---------------------------------------------------------------------------
+# Page-count helper (M4)
+# ---------------------------------------------------------------------------
+
+# PDF page-count regex: matches "/Type /Page\n" or "/Type/Page\n" (with or
+# without space between key and value) in the PDF byte stream. This covers the
+# standard PDF cross-reference structure produced by pdflatex/Tectonic.
+#
+# We count /Type /Page entries in the document body (not the trailer), which
+# is the standard way to count pages without parsing the full PDF structure.
+# Tectonic / pdflatex always emits one page-object per physical page.
+#
+# Limitations:
+#   - Linearised or heavily compressed PDFs may not match; in that case the
+#     count falls back to 0 (treated as "unknown" by the client → re-pass skipped).
+#   - This is a best-effort signal for the M4 length re-pass only, not an
+#     authoritative page count for display.
+_PAGE_COUNT_RE = re.compile(rb"/Type\s*/Page\b")
+
+
+def _count_pdf_pages(pdf_bytes: bytes) -> int:
+    """
+    Return the number of pages in *pdf_bytes* by counting /Type /Page entries.
+
+    Returns 0 if the count cannot be determined (e.g. unexpected PDF structure).
+    The result is carried in the X-Page-Count response header — the client
+    treats 0 / missing header as "unknown" and skips the page-count re-pass.
+    """
+    try:
+        matches = _PAGE_COUNT_RE.findall(pdf_bytes)
+        return max(0, len(matches))
+    except Exception:  # noqa: BLE001 — never let this propagate
+        return 0
+
+
+# ---------------------------------------------------------------------------
 # Route: POST /compile
 # ---------------------------------------------------------------------------
 
@@ -255,14 +306,24 @@ def compile_endpoint() -> Response:
             422,
         )
 
+    # M4: Count pages for the X-Page-Count header (best-effort; 0 means unknown).
+    page_count = _count_pdf_pages(pdf_bytes)
+
+    response_headers: dict[str, str] = {
+        "Content-Length": str(len(pdf_bytes)),
+        "X-Request-Id": request_id,
+    }
+    if page_count > 0:
+        # Only set the header when we have a confident count.
+        # The client skips the re-pass when the header is absent, so omitting
+        # an uncertain count is safer than emitting a wrong one.
+        response_headers["X-Page-Count"] = str(page_count)
+
     return Response(
         pdf_bytes,
         status=200,
         mimetype="application/pdf",
-        headers={
-            "Content-Length": str(len(pdf_bytes)),
-            "X-Request-Id": request_id,
-        },
+        headers=response_headers,
     )
 
 

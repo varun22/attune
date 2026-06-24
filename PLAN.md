@@ -229,8 +229,10 @@ PDF; the preview uses the interim native browser viewer (react-pdf deferred — 
 memory note). M7 added history + storage on Supabase: `tailorings` + `base_resumes`
 tables with RLS, `/api/history`, `/api/base-resumes` (≤5 enforced at API + DB trigger),
 naming defaults, and PDF persistence to Storage. **Migrations are written but NOT yet
-applied to the live DB — pending Varun (see §8.5).** Next up: M4 prompt refinements
-(§8.2) and the M5/M8 tailoring UI (§8.3). Supabase keys are in place.
+applied to the live DB — pending Varun (see §8.5).** M4 prompt refinements (§8.2) are
+also done (keyword/length rules + single page-count re-pass; compile-service redeploy
+pending Varun, see §8.5). Next up: M8 design pass + M5/M8 tailoring UI (§8.3, frontend).
+Supabase keys are in place.
 
 ### 8.1 — M7 data & persistence (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Migrations: `tailorings` table per §3 + RLS (`user_id = auth.uid()`). Add a
@@ -246,7 +248,7 @@ applied to the live DB — pending Varun (see §8.5).** Next up: M4 prompt refin
 - Gate: RLS test (user A cannot read user B), naming defaults, ≤5 base resumes
   enforced, no resume content in URLs/logs.
 
-### 8.2 — M4 prompt refinements (CODER)
+### 8.2 — M4 prompt refinements (CODER) ✅ DONE (reviewer PASS 2026-06-24)
 - Keyword targeting: weave JD keywords into EXPERIENCE and PROJECT spans; touch the
   SKILLS section only occasionally when genuinely needed; never delete the
   candidate's existing skills/keywords; keep the no-fabrication rule. Tighten how
@@ -306,5 +308,10 @@ applied to the live DB — pending Varun (see §8.5).** Next up: M4 prompt refin
   and apply only the storage-policy section of migration 3. After applying, run the live
   RLS isolation check (user A cannot read user B). **Until applied, /api/history and
   /api/tailor persistence degrade gracefully (tailoringId stays null).**
-- Later (not now): compile-service redeploy for the M4 page-count contract change;
-  confirm prod env vars (`GEMINI_API_KEY`, `COMPILE_SERVICE_URL`/`_TOKEN`); Vercel deploy.
+- **Compile-service redeploy** (M4 page-count contract): `compile-service/server.py` now
+  sets an `X-Page-Count` header, but the live Cloud Run service is unchanged, so the
+  page-count re-pass is INERT in prod (client gets `pageCount: undefined` → re-pass
+  skipped, no error). Redeploy with the same `gcloud run deploy` as M2 to activate it.
+  Non-breaking rollout (old/new clients both tolerate header presence/absence).
+- Later (not now): confirm prod env vars (`GEMINI_API_KEY`, `COMPILE_SERVICE_URL`/`_TOKEN`);
+  Vercel deploy.

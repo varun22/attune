@@ -93,6 +93,10 @@ const requestSchema = z.object({
     .string()
     .max(120, "name must be at most 120 characters")
     .optional(),
+  // M4: optional length-control fields (TailorApiRequest §8.2).
+  // Both are optional so existing callers/tests keep working without change.
+  sourceIsOnePage: z.boolean().optional(),
+  targetLength: z.enum(["one-page", "longer"]).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -177,6 +181,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let latex: string;
   let jd: string;
   let requestedName: string | undefined;
+  let sourceIsOnePage: boolean | undefined;
+  let targetLength: "one-page" | "longer" | undefined;
 
   try {
     // We parse raw JSON ourselves (not request.formData) because the body is
@@ -201,6 +207,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     latex = parsed.data.latex;
     jd = parsed.data.jd;
     requestedName = parsed.data.name;
+    sourceIsOnePage = parsed.data.sourceIsOnePage;
+    targetLength = parsed.data.targetLength;
   } catch {
     return NextResponse.json(
       { ok: false, error: "Request body must be valid JSON with latex and jd fields." } satisfies TailorApiResponse,
@@ -278,6 +286,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const output = await provider.tailorResume({
           resumeBody: latex,
           jobDescription: cleanedJd,
+          sourceIsOnePage,
+          targetLength,
         });
         tailoredLatex = output.rewritten["body"] ?? latex;
         keywords = output.keywords;
@@ -292,6 +302,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const output = await provider.tailorResume({
           resumeSpans,
           jobDescription: cleanedJd,
+          sourceIsOnePage,
+          targetLength,
         });
         // Step 5b: Sanitize — escape bare LaTeX specials the model may have
         // introduced (e.g. a bare `&` from a JD phrase like "R&D") and validate
@@ -497,6 +509,122 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         } satisfies TailorApiResponse,
         { status: 422 },
       );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 7b: Page-count re-pass (M4, §8.2 — Q1 resolved)
+  //
+  // After a SUCCESSFUL compile, compare the PDF page count against targetLength.
+  // If the count misses the target (e.g. target "one-page" but >1 page, or
+  // target "longer" but only 1 page), run EXACTLY ONE condense/expand re-pass:
+  //   - Re-tailor the PROSE in the needed direction (tighten or expand).
+  //   - Recompile once.
+  //
+  // Boundedness contract:
+  //   - This block runs AT MOST ONCE per request — it is NOT a loop.
+  //   - It is INDEPENDENT of the M6 compile-repair loop (Step 7) and the
+  //     sentinel-retry loop (Step 5). The three loops share NO iteration state
+  //     and cannot multiply: repair loop ≤3 compiles, sentinel ≤3 tailor calls,
+  //     page-count re-pass = 1 extra tailor + 1 extra compile at most.
+  //   - If targetLength is absent, the block is skipped entirely (no change
+  //     to existing callers or test behaviour).
+  //   - If the compile service has NOT been redeployed with the M4 changes,
+  //     compileResult.pageCount is undefined → the block is skipped gracefully.
+  //
+  // Privacy: no resume/JD content in logs — only page count and direction.
+  // -------------------------------------------------------------------------
+
+  // Scope the re-pass to only run when:
+  //   1. The initial+repair compile succeeded (compileResult.ok).
+  //   2. targetLength was requested.
+  //   3. The compile service returned a page count (post-redeploy only).
+  if (
+    compileResult.ok &&
+    targetLength !== undefined &&
+    compileResult.pageCount !== undefined &&
+    compileResult.pageCount > 0
+  ) {
+    const actualPages = compileResult.pageCount;
+    const wantOnePage = targetLength === "one-page";
+    const targetMissed = wantOnePage ? actualPages > 1 : actualPages <= 1;
+
+    if (targetMissed) {
+      // Determine which direction to push: "one-page" → tighten, "longer" → expand.
+      const repassDirection: "one-page" | "longer" = targetLength;
+      console.error(
+        `[tailor] page-count re-pass: actual=${actualPages} target=${repassDirection} — running single re-tailor`,
+      );
+
+      // Snapshot the pre-repass state so we can fall back if the re-pass
+      // compile fails (the original compiled PDF stays the final result).
+      const preRepassLatex = tailoredLatex;
+
+      // Re-tailor with the same length options (the model prompt already carries
+      // the tighten/expand instruction; the direction is encoded in targetLength).
+      // Structural encode/decode is inside the provider (INVARIANT §5.1 holds).
+      let repassOutput;
+      try {
+        if (usedFallback) {
+          repassOutput = await provider.tailorResume({
+            resumeBody: latex,
+            jobDescription: cleanedJd,
+            sourceIsOnePage,
+            targetLength: repassDirection,
+          });
+          tailoredLatex = repassOutput.rewritten["body"] ?? tailoredLatex;
+          keywords = repassOutput.keywords;
+        } else {
+          if (resumeSpans === null) {
+            throw new Error("Internal: missing spans on non-fallback path during re-pass.");
+          }
+          repassOutput = await provider.tailorResume({
+            resumeSpans,
+            jobDescription: cleanedJd,
+            sourceIsOnePage,
+            targetLength: repassDirection,
+          });
+          const sanitizedRepass: Record<string, string> = {};
+          for (const span of resumeSpans) {
+            const rt = repassOutput.rewritten[span.id];
+            if (rt !== undefined) {
+              sanitizedRepass[span.id] = sanitizeRewrite(span.text, rt);
+            }
+          }
+          tailoredLatex = reassemble(latex, spans, sanitizedRepass);
+          keywords = repassOutput.keywords;
+        }
+      } catch (repassErr) {
+        // Re-pass tailor failure: log category only, fall through with the
+        // original compileResult (the user still gets their PDF).
+        const category =
+          repassErr instanceof Error ? repassErr.constructor.name : "UnknownError";
+        console.error(`[tailor] page-count re-pass tailor failed: ${category} — using original`);
+        // No return here — fall through to Step 8 with the original result.
+      }
+
+      if (repassOutput !== undefined) {
+        // Recompile with the re-tailored LaTeX.
+        // This is ONE compile call — not another loop.
+        try {
+          const repassCompile = await runCompile(tailoredLatex);
+          if (repassCompile.ok) {
+            // Accept the re-pass result only if it compiled successfully.
+            compileResult = repassCompile;
+          } else {
+            // Re-pass compile failed: log, restore latex to the snapshot that
+            // compiled successfully. compileResult still holds the original ok result.
+            console.error("[tailor] page-count re-pass compile failed — using original (log omitted for privacy)");
+            tailoredLatex = preRepassLatex;
+          }
+        } catch (repassInfraErr) {
+          // Infrastructure error during re-pass compile — log, restore snapshot.
+          const category =
+            repassInfraErr instanceof Error ? repassInfraErr.constructor.name : "UnknownError";
+          console.error(`[tailor] page-count re-pass compile threw: ${category} — using original`);
+          tailoredLatex = preRepassLatex;
+        }
+      }
     }
   }
 
