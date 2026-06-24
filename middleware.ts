@@ -56,7 +56,12 @@ export async function middleware(request: NextRequest) {
   const isPublicPath =
     pathname === "/" ||
     pathname.startsWith("/sign-in") ||
-    pathname.startsWith("/auth/callback") ||
+    // The auth callback lives at app/(auth)/callback/route.ts; the (auth) route
+    // group is stripped from the URL, so the real path is /callback (NOT
+    // /auth/callback). It must be public so the OAuth/magic-link code exchange
+    // runs before any auth gate — otherwise the unauthenticated callback is
+    // bounced to /sign-in and the session is never established.
+    pathname.startsWith("/callback") ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon");
 
