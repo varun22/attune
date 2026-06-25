@@ -197,6 +197,7 @@ function TailorShellInner() {
           overflowY: "auto",
           overflowX: "hidden",
           minWidth: 0,
+          minHeight: 0,
           padding: "1.5rem",
           display: "flex",
           flexDirection: "column",
@@ -234,26 +235,16 @@ function TailorShellInner() {
               Fill in new inputs and run again, or start a fresh tailoring below.
             </p>
           )}
-          {prefill && !result && (
-            <p
-              style={{
-                fontFamily: "var(--font-body)",
-                fontSize: "var(--text-body-xs)",
-                color: "var(--color-ink-light)",
-                margin: "0.25rem 0 0",
-              }}
-            >
-              Pre-filled from &ldquo;{prefill.name}&rdquo;. Paste a job description and tailor.
-            </p>
-          )}
         </div>
 
         <TailorForm
+          key={prefill ? `prefill-${prefill.name}` : "blank"}
           onSuccess={handleSuccess}
           onReset={handleReset}
           hasResult={result !== null}
           initialLatex={prefill?.latex ?? ""}
           initialName={prefill ? `${prefill.name} — tailored` : ""}
+          prefillName={prefill?.name ?? null}
         />
 
         {/* "New Tailoring" — only shown after a result */}
@@ -314,6 +305,9 @@ function TailorShellInner() {
         aria-label="Tailored resume PDF preview"
         style={{
           overflowY: "auto",
+          overflowX: "hidden",
+          minWidth: 0,
+          minHeight: 0,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -374,6 +368,7 @@ function TailorShellInner() {
           overflowY: "auto",
           overflowX: "hidden",
           minWidth: 0,
+          minHeight: 0,
           padding: "1.5rem",
           display: "flex",
           flexDirection: "column",

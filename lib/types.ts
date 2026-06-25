@@ -216,6 +216,39 @@ export interface RepairInput {
 export type RepairOutput = TailorOutput;
 
 /**
+ * ShortenInput — input to the provider's optional `shortenOverfull` method.
+ *
+ * Called after a successful compile that produced material Overfull \hbox
+ * warnings (lines running past the right margin). The model is asked to
+ * shorten the over-long rewrites in a single bounded pass.
+ *
+ * Privacy: the raw compile log is NEVER forwarded here — the route parses
+ * only the numeric magnitude summary (count + max_pt) from the log before
+ * calling this method, ensuring no resume/compile content leaks.
+ *
+ * `path` drives which prompt schema (spans vs. body) to use — must match
+ * the path that produced the over-wide output.
+ */
+export interface ShortenInput {
+  /** Number of lines exceeding the overfull threshold. */
+  overfullCount: number;
+  /** Largest overfull magnitude in pt. */
+  overfullMaxPt: number;
+  /** Which pipeline path produced the over-wide LaTeX. */
+  path: "span" | "body";
+  /** Span path only — the original spans that were rewritten. */
+  originalSpans?: ResumeSpan[];
+  /** Body path only — the job description (for context). */
+  jobDescription?: string;
+}
+
+/**
+ * ShortenOutput — what the provider returns after a shortening pass.
+ * Same shape as TailorOutput so reassembly logic is shared.
+ */
+export type ShortenOutput = TailorOutput;
+
+/**
  * TailorProvider — the interface every LLM backend must satisfy.
  * Gemini is the default impl; Ollama (local) is the alternate.
  * Swap by replacing the concrete module imported in lib/tailor/provider.ts.
@@ -223,10 +256,16 @@ export type RepairOutput = TailorOutput;
  * `repairLatex` is optional (M6). When present, the route calls it after a
  * compile failure (≤2 attempts) before surfacing an error to the user.
  * Providers that omit it are valid but disable the repair loop.
+ *
+ * `shortenOverfull` is optional (overfull re-pass). When present, the route
+ * calls it exactly once after a successful compile that detected material
+ * Overfull \hbox lines. Providers that omit it disable the overfull re-pass
+ * (the user still gets their PDF — the re-pass is best-effort only).
  */
 export interface TailorProvider {
   tailorResume(input: TailorInput): Promise<TailorOutput>;
   repairLatex?(input: RepairInput): Promise<RepairOutput>;
+  shortenOverfull?(input: ShortenInput): Promise<ShortenOutput>;
 }
 
 // ---------------------------------------------------------------------------
@@ -269,9 +308,24 @@ export interface CompileFailure {
  * It is optional so callers continue to work before the compile-service redeploy
  * brings the header live — a missing header just leaves `pageCount` undefined
  * and the page-count re-pass in /api/tailor is skipped gracefully.
+ *
+ * Overfull re-pass: The success branch also carries optional `overfullCount`
+ * (number of Overfull \hbox warnings exceeding the magnitude threshold) and
+ * `overfullMaxPt` (the largest overfull magnitude in pt). Both are parsed from
+ * `X-Overfull-Count` and `X-Overfull-Max-Pt` response headers added to the
+ * compile service. When absent or zero, the overfull shortening re-pass is
+ * skipped gracefully (same pattern as pageCount / page-count re-pass).
  */
 export type CompileResult =
-  | { ok: true; pdfBytes: Uint8Array; pageCount?: number }
+  | {
+      ok: true;
+      pdfBytes: Uint8Array;
+      pageCount?: number;
+      /** Number of Overfull \hbox warnings exceeding the threshold in the compile log. */
+      overfullCount?: number;
+      /** Largest overfull magnitude (pt) seen in the compile log. */
+      overfullMaxPt?: number;
+    }
   | { ok: false; error: string; log: string };
 
 // ---------------------------------------------------------------------------

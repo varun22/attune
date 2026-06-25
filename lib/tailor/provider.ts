@@ -55,12 +55,15 @@ import type {
   ResumeSpan,
   RepairInput,
   RepairOutput,
+  ShortenInput,
+  ShortenOutput,
 } from "@/lib/types";
 import { encode, decode, assertNoOrphanSentinels, SENTINEL } from "@/lib/latex/encode";
 import {
   buildSpanPrompt,
   buildLatexPrompt,
   buildRepairPrompt,
+  buildShorteningPrompt,
   type EncodedSpan,
   type LengthOptions,
 } from "@/lib/tailor/prompt";
@@ -126,6 +129,8 @@ export interface MockTailorProviderOptions {
 export class MockTailorProvider implements TailorProvider {
   /** Number of times repairLatex has been called (readable in tests). */
   public repairCallCount = 0;
+  /** Number of times shortenOverfull has been called (readable in tests). */
+  public shortenCallCount = 0;
 
   private readonly _repairSucceedsOnAttempt: number;
   private readonly _repairSentinelCorrupt: boolean;
@@ -248,6 +253,81 @@ export class MockTailorProvider implements TailorProvider {
     const parsed = parseLatex(mockOutput);
     const decodedBody = decode(parsed.body.trim());
 
+    return {
+      rewritten: { body: decodedBody },
+      keywords: parsed.keywords,
+    };
+  }
+
+  /**
+   * shortenOverfull — Mock implementation of the overfull shortening pass.
+   *
+   * Produces the same span/body output as tailorResume but prefixes text with
+   * "[SHORTENED]" to distinguish it in tests. Exercises buildShorteningPrompt()
+   * and the full encode→parse→decode pipeline.
+   */
+  async shortenOverfull(input: ShortenInput): Promise<ShortenOutput> {
+    this.shortenCallCount++;
+
+    if (input.path === "span") {
+      const spans = input.originalSpans ?? [];
+
+      const encodedSpans: EncodedSpan[] = spans.map((s) => ({
+        id: s.id,
+        encodedText: encode(s.text),
+      }));
+
+      // Build the shortening prompt (exercises buildShorteningPrompt — real call).
+      buildShorteningPrompt({
+        overfullCount: input.overfullCount,
+        overfullMaxPt: input.overfullMaxPt,
+        path: "span",
+        encodedSpans,
+        spanIds: encodedSpans.map((s) => s.id),
+      });
+
+      // Synthesise output with "[SHORTENED]" tag prefix.
+      const spanEntries = encodedSpans
+        .map(({ id, encodedText }) => {
+          const decoded = decode(encodedText);
+          const rewritten = `[SHORTENED] ${decoded}`;
+          return `<span id="${id}">${encode(rewritten)}</span>`;
+        })
+        .join("\n");
+
+      const keywords = this._extractKeywords(input.jobDescription ?? "shorten test");
+      const mockOutput = `<spans>\n${spanEntries}\n</spans>\n<keywords>${keywords}</keywords>`;
+
+      const expectedIds = encodedSpans.map((s) => s.id);
+      const parsed = parseSpans(mockOutput, expectedIds);
+
+      // Guard before decode.
+      for (const [, encodedText] of Object.entries(parsed.rewritten)) {
+        assertNoOrphanSentinels(encodedText);
+      }
+
+      const rewritten: Record<string, string> = {};
+      for (const [id, encodedText] of Object.entries(parsed.rewritten)) {
+        rewritten[id] = decode(encodedText);
+      }
+      return { rewritten, keywords: parsed.keywords };
+    }
+
+    // Body path.
+    buildShorteningPrompt({
+      overfullCount: input.overfullCount,
+      overfullMaxPt: input.overfullMaxPt,
+      path: "body",
+      jobDescription: input.jobDescription,
+    });
+
+    // The body path shortening prompt does not embed the failed LaTeX, so
+    // we have no body to transform in the mock. Return a minimal valid output.
+    const keywords = this._extractKeywords(input.jobDescription ?? "shorten test");
+    const mockOutput = `<latex>\n% [SHORTENED]\n</latex>\n<keywords>${keywords}</keywords>`;
+    const parsed = parseLatex(mockOutput);
+    assertNoOrphanSentinels(parsed.body);
+    const decodedBody = decode(parsed.body.trim());
     return {
       rewritten: { body: decodedBody },
       keywords: parsed.keywords,

@@ -111,7 +111,14 @@ export async function compile(
     // caller skips the page-count re-pass gracefully.
     const pageCount = parsePageCount(response.headers.get("X-Page-Count"));
 
-    return { ok: true, pdfBytes, pageCount };
+    // Overfull re-pass: Parse the X-Overfull-Count and X-Overfull-Max-Pt
+    // headers (optional — only present after the overfull-detection update is
+    // deployed). When absent, both are undefined and the overfull shortening
+    // re-pass is skipped gracefully (same pattern as pageCount).
+    const overfullCount = parseNonNegativeInt(response.headers.get("X-Overfull-Count"));
+    const overfullMaxPt = parsePositiveFloat(response.headers.get("X-Overfull-Max-Pt"));
+
+    return { ok: true, pdfBytes, pageCount, overfullCount, overfullMaxPt };
   }
 
   if (response.status === 422) {
@@ -165,5 +172,47 @@ export function parsePageCount(headerValue: string | null): number | undefined {
   if (headerValue === null) return undefined;
   const n = Number(headerValue);
   if (!Number.isFinite(n) || n < 1 || !Number.isInteger(n)) return undefined;
+  return n;
+}
+
+/**
+ * parseNonNegativeInt — parse a header value as a non-negative integer.
+ *
+ * Used for X-Overfull-Count (the number of material Overfull \hbox lines).
+ * Returns undefined when the header is absent or the value is not a valid
+ * non-negative finite integer (so callers can gate on `!== undefined`).
+ *
+ * Empty strings and whitespace-only strings are rejected (Number("") === 0
+ * would be a false positive for "no header value").
+ *
+ * Exported for unit testing.
+ */
+export function parseNonNegativeInt(headerValue: string | null): number | undefined {
+  if (headerValue === null) return undefined;
+  // Reject empty / whitespace-only strings — Number("") is 0 which would be
+  // a false positive.
+  if (headerValue.trim() === "") return undefined;
+  const n = Number(headerValue);
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) return undefined;
+  return n;
+}
+
+/**
+ * parsePositiveFloat — parse a header value as a finite positive number.
+ *
+ * Used for X-Overfull-Max-Pt (the largest overfull magnitude in pt).
+ * Returns undefined when the header is absent or the value is not a valid
+ * positive finite number.
+ *
+ * Empty strings and whitespace-only strings are rejected.
+ *
+ * Exported for unit testing.
+ */
+export function parsePositiveFloat(headerValue: string | null): number | undefined {
+  if (headerValue === null) return undefined;
+  // Reject empty / whitespace-only strings.
+  if (headerValue.trim() === "") return undefined;
+  const n = Number(headerValue);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
   return n;
 }

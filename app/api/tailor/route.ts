@@ -47,7 +47,7 @@ import { getJobDescription } from "@/lib/jd/getJobDescription";
 import { extractSpans } from "@/lib/latex/split";
 import { reassemble } from "@/lib/latex/reassemble";
 import { compile } from "@/lib/compile/client";
-import type { TailorProvider, TailorApiResponse, CompileResult, KeywordAnalysis } from "@/lib/types";
+import type { TailorProvider, TailorApiResponse, CompileResult, KeywordAnalysis, ShortenInput } from "@/lib/types";
 import { analyzeKeywords, stripLatex } from "@/lib/tailor/keywordAnalysis";
 import { getTestOverrides } from "@/lib/tailor/route-overrides";
 import { SentinelIntegrityError } from "@/lib/latex/encode";
@@ -625,6 +625,136 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           console.error(`[tailor] page-count re-pass compile threw: ${category} — using original`);
           tailoredLatex = preRepassLatex;
         }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Step 7c: Overfull \hbox shortening re-pass (post-compile, one-shot,
+  //          best-effort — mirrors the page-count re-pass pattern exactly)
+  //
+  // Overfull \hbox is NOT a compile failure — the PDF still builds. The
+  // current repair loop (Step 7) only triggers on compile failures (422) and
+  // therefore never catches overflowing lines. This block provides a separate,
+  // bounded correction:
+  //
+  //   1. After a SUCCESSFUL compile, check whether the compile service detected
+  //      material Overfull \hbox warnings (lines running past the right margin).
+  //      The threshold is applied service-side; overfullCount > 0 here means at
+  //      least one line exceeded the threshold (default: 5 pt).
+  //
+  //   2. If found, call provider.shortenOverfull() EXACTLY ONCE — a single
+  //      model pass instructing the model to shorten its longest rewrites.
+  //      Reuse the existing provider seam + encode/decode + parse path (via
+  //      buildShorteningPrompt in prompt.ts). The raw compile log is NEVER
+  //      forwarded — only the parsed numeric summary (count + max_pt).
+  //
+  //   3. Recompile once with the shortened LaTeX.
+  //      If the re-pass compile succeeds → accept the new PDF.
+  //      If the re-pass fails (parse error, compile error, infra error) →
+  //      restore the previous good PDF and continue. Never surface an error
+  //      to the user for this — it is best-effort only.
+  //
+  // Boundedness contract:
+  //   - This block runs AT MOST ONCE per request — it is NOT a loop.
+  //   - It is INDEPENDENT of the M6 repair loop (Step 7) and the page-count
+  //     re-pass (Step 7b). The three pass types share NO iteration state and
+  //     cannot multiply.
+  //   - If the provider has no `shortenOverfull` method, the block is skipped.
+  //   - If overfullCount is 0 or undefined (header absent / pre-redeploy),
+  //     the block is skipped gracefully.
+  //
+  // Privacy: no resume/JD content in logs — only overfull counts and pt values.
+  // -------------------------------------------------------------------------
+
+  if (
+    compileResult.ok &&
+    typeof provider.shortenOverfull === "function" &&
+    compileResult.overfullCount !== undefined &&
+    compileResult.overfullCount > 0 &&
+    compileResult.overfullMaxPt !== undefined
+  ) {
+    const overfullCount = compileResult.overfullCount;
+    const overfullMaxPt = compileResult.overfullMaxPt;
+
+    console.error(
+      `[tailor] overfull re-pass: count=${overfullCount} maxPt=${overfullMaxPt.toFixed(2)} — running single shortening re-tailor`,
+    );
+
+    // Snapshot the pre-repass state so we can fall back if the re-pass
+    // compile fails (the original compiled PDF stays the final result).
+    const preOverfullLatex = tailoredLatex;
+    // `compileResult` already holds the pre-repass ok result — we restore it
+    // by not updating `compileResult` on failure.
+
+    // Build the shortening input (no raw compile log forwarded — privacy).
+    const shortenInput: ShortenInput = {
+      overfullCount,
+      overfullMaxPt,
+      path: usedFallback ? "body" : "span",
+      originalSpans: resumeSpans ?? undefined,
+      jobDescription: cleanedJd,
+    };
+
+    let shortenOutput;
+    try {
+      shortenOutput = await provider.shortenOverfull(shortenInput);
+    } catch (shortenErr) {
+      // Shortening tailor failure: log category only, fall through with the
+      // original compileResult (the user still gets their PDF).
+      const category =
+        shortenErr instanceof Error ? shortenErr.constructor.name : "UnknownError";
+      console.error(`[tailor] overfull re-pass shorten failed: ${category} — using original`);
+      // No return — fall through to Step 8 with the original result.
+    }
+
+    if (shortenOutput !== undefined) {
+      // Rebuild the LaTeX from the shortening output.
+      try {
+        if (usedFallback) {
+          tailoredLatex = shortenOutput.rewritten["body"] ?? tailoredLatex;
+        } else {
+          if (resumeSpans !== null) {
+            const sanitizedShorten: Record<string, string> = {};
+            for (const span of resumeSpans) {
+              const rt = shortenOutput.rewritten[span.id];
+              if (rt !== undefined) {
+                sanitizedShorten[span.id] = sanitizeRewrite(span.text, rt);
+              }
+            }
+            tailoredLatex = reassemble(latex, spans, sanitizedShorten);
+          }
+        }
+        keywords = shortenOutput.keywords;
+      } catch (reassembleErr) {
+        // Reassembly failure: restore snapshot, do not update keywords.
+        const category =
+          reassembleErr instanceof Error ? reassembleErr.constructor.name : "UnknownError";
+        console.error(`[tailor] overfull re-pass reassemble failed: ${category} — using original`);
+        tailoredLatex = preOverfullLatex;
+        shortenOutput = undefined; // mark as failed so we skip the recompile below
+      }
+    }
+
+    if (shortenOutput !== undefined) {
+      // Recompile with the shortened LaTeX. This is ONE compile call — not a loop.
+      try {
+        const overfullRepassCompile = await runCompile(tailoredLatex);
+        if (overfullRepassCompile.ok) {
+          // Accept the re-pass result only if it compiled successfully.
+          compileResult = overfullRepassCompile;
+        } else {
+          // Re-pass compile failed: log, restore latex to the snapshot.
+          // compileResult still holds the original ok result.
+          console.error("[tailor] overfull re-pass compile failed — using original (log omitted for privacy)");
+          tailoredLatex = preOverfullLatex;
+        }
+      } catch (overfullInfraErr) {
+        // Infrastructure error during re-pass compile — log, restore snapshot.
+        const category =
+          overfullInfraErr instanceof Error ? overfullInfraErr.constructor.name : "UnknownError";
+        console.error(`[tailor] overfull re-pass compile threw: ${category} — using original`);
+        tailoredLatex = preOverfullLatex;
       }
     }
   }

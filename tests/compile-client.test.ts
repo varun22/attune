@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { compile, startsWithPdfMagic, parsePageCount } from "@/lib/compile/client";
+import { compile, startsWithPdfMagic, parsePageCount, parseNonNegativeInt, parsePositiveFloat } from "@/lib/compile/client";
 import type { CompileClientConfig } from "@/lib/compile/client";
 
 // ---------------------------------------------------------------------------
@@ -412,6 +412,157 @@ describe("compile() — M4 pageCount in CompileResult", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.pageCount).toBe(3);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseNonNegativeInt helper (overfull count header)
+// ---------------------------------------------------------------------------
+
+describe("parseNonNegativeInt — X-Overfull-Count header parsing", () => {
+  it("returns undefined for null (header absent)", () => {
+    expect(parseNonNegativeInt(null)).toBeUndefined();
+  });
+
+  it("returns 0 for '0' (zero is valid: no overfulls above threshold)", () => {
+    expect(parseNonNegativeInt("0")).toBe(0);
+  });
+
+  it("returns positive integers correctly", () => {
+    expect(parseNonNegativeInt("1")).toBe(1);
+    expect(parseNonNegativeInt("5")).toBe(5);
+    expect(parseNonNegativeInt("99")).toBe(99);
+  });
+
+  it("returns undefined for negative values", () => {
+    expect(parseNonNegativeInt("-1")).toBeUndefined();
+  });
+
+  it("returns undefined for non-integer values", () => {
+    expect(parseNonNegativeInt("1.5")).toBeUndefined();
+    expect(parseNonNegativeInt("abc")).toBeUndefined();
+    expect(parseNonNegativeInt("")).toBeUndefined();
+  });
+
+  it("returns undefined for Infinity / NaN", () => {
+    expect(parseNonNegativeInt("Infinity")).toBeUndefined();
+    expect(parseNonNegativeInt("NaN")).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parsePositiveFloat helper (overfull max pt header)
+// ---------------------------------------------------------------------------
+
+describe("parsePositiveFloat — X-Overfull-Max-Pt header parsing", () => {
+  it("returns undefined for null (header absent)", () => {
+    expect(parsePositiveFloat(null)).toBeUndefined();
+  });
+
+  it("returns undefined for '0' (zero is not positive)", () => {
+    expect(parsePositiveFloat("0")).toBeUndefined();
+  });
+
+  it("returns undefined for negative values", () => {
+    expect(parsePositiveFloat("-1")).toBeUndefined();
+    expect(parsePositiveFloat("-0.5")).toBeUndefined();
+  });
+
+  it("returns positive floats correctly", () => {
+    expect(parsePositiveFloat("5.0")).toBe(5.0);
+    expect(parsePositiveFloat("12.45")).toBe(12.45);
+    expect(parsePositiveFloat("0.01")).toBe(0.01);
+    expect(parsePositiveFloat("100")).toBe(100);
+  });
+
+  it("returns undefined for non-numeric strings", () => {
+    expect(parsePositiveFloat("abc")).toBeUndefined();
+    expect(parsePositiveFloat("")).toBeUndefined();
+  });
+
+  it("returns undefined for Infinity / NaN", () => {
+    expect(parsePositiveFloat("Infinity")).toBeUndefined();
+    expect(parsePositiveFloat("NaN")).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// compile() returns overfullCount and overfullMaxPt from response headers
+// ---------------------------------------------------------------------------
+
+describe("compile() — overfull headers in CompileResult", () => {
+  it("includes overfullCount and overfullMaxPt when both headers are present", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Overfull-Count": "3",
+          "X-Overfull-Max-Pt": "12.45",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.overfullCount).toBe(3);
+      expect(result.overfullMaxPt).toBe(12.45);
+    }
+  });
+
+  it("overfullCount and overfullMaxPt are undefined when headers are absent", async () => {
+    mockFetch(200, FAKE_PDF, "application/pdf");
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.overfullCount).toBeUndefined();
+      expect(result.overfullMaxPt).toBeUndefined();
+    }
+  });
+
+  it("overfullCount is 0 when X-Overfull-Count is '0' (none above threshold)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Overfull-Count": "0",
+          "X-Overfull-Max-Pt": "0",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      // 0 is valid for overfullCount (no material overfulls — below threshold)
+      expect(result.overfullCount).toBe(0);
+      // 0 is invalid for overfullMaxPt (not positive)
+      expect(result.overfullMaxPt).toBeUndefined();
+    }
+  });
+
+  it("can carry all three headers (pageCount + overfull) simultaneously", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FAKE_PDF, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-Page-Count": "2",
+          "X-Overfull-Count": "1",
+          "X-Overfull-Max-Pt": "6.00",
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await compile(GOOD_TEX, TEST_CONFIG);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.pageCount).toBe(2);
+      expect(result.overfullCount).toBe(1);
+      expect(result.overfullMaxPt).toBe(6.0);
     }
   });
 });

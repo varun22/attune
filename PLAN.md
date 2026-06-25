@@ -340,3 +340,49 @@ deploy) plus the §8.6 follow-ups. Supabase keys are in place.
 - **Headless axe:** a11y verdicts across M8/M10 rest on `eslint-plugin-jsx-a11y` + manual
   contrast/semantic review; no browser/axe harness in the build env. Run a real axe pass
   in a browser before/after the Vercel deploy.
+- **Client auth env/callback (FIXED 2026-06-25, commit `22c2110`):** `lib/env.public.ts`
+  passed the whole `process.env` object to `parseEnv`, so `NEXT_PUBLIC_*` were `undefined`
+  in the browser bundle (webpack only inlines literal member access) → Zod crash on every
+  `"use client"` page. And `SignInForm` magic-link `emailRedirectTo` pointed at the
+  non-existent `/auth/callback`. Both fixed; live sign-in confirmed working.
+
+- **Overfull re-pass — tie up at compile-service redeploy (2026-06-25):** Layer 2 of the
+  line-overflow fix (Overfull \hbox detection → one shortening re-pass) is gated on the
+  compile-service redeploy that ships the `X-Overfull-*` headers (same gate as M4's
+  `X-Page-Count`). Two LOW reviewer findings to clear THEN, since the path is inert until
+  redeploy: (a) `buildShorteningPrompt` body/tier-2 branch embeds no prior content so the
+  re-pass is a no-op on the fallback path — pass `previousLatex` (encoded) into the
+  body-path `OverfullContext` and embed it, mirroring `buildRepairPrompt`'s body branch;
+  (b) add a pytest for `compile-service/server.py::_parse_overfull_warnings` (currently only
+  a TS reimplementation in `tests/tailor/overfull-detection.test.ts` covers the regex).
+  Layer 1 (per-span length discipline in the prompt) is live now and is the primary guard.
+
+### 8.7 — Polish & public-launch backlog (Varun 2026-06-25; PM routes)
+
+Pre-launch product/brand pass. Sequencing: **rebrand decision first** (it gates copy,
+wordmark, and OG metadata), then copy + auth + animation can run in parallel.
+
+- **⚠ Rebrand (decision — Varun + PM):** "ResuTailor" collides with an existing product
+  doing the same thing. Pick a new name + wordmark before public copy lands. PM to
+  propose candidates (check domain + npm + trademark-ish availability); Varun decides.
+  Touch points once chosen: `AppNav` wordmark, landing copy, `<title>`/OG metadata,
+  `package.json` name, repo/README, Supabase project display name. **Do not mass-rename
+  until the name is locked** — one sweep, not many.
+- **Customer-facing copy (FRONTEND):** rewrite UI/landing wording to be friendly,
+  warm, and polished — approachable to non-technical customers, "looks like a real
+  product." Specifically: **drop the "Tectonic" mention** (users don't need the LaTeX
+  engine name) but **KEEP the time estimate** in the compile stage (Varun likes it —
+  reword without naming the engine, e.g. "Compiling your PDF — usually 20–30s"). Audit
+  all user-visible strings (loading sublabels, hints, empty states, landing) for the new
+  friendlier voice + the new brand name.
+- **Center PDF-area loading animation (FRONTEND):** add a smooth loading animation in
+  the CENTER PDF panel during a run (currently only the left sidebar shows progress).
+  On-brand (paper/amber, no glassy/gradient), e.g. a shimmer/skeleton over the PDF hero
+  area that resolves into the real preview. Keep it accessible (respect
+  `prefers-reduced-motion`; `aria-busy`).
+- **Supabase SMTP + OAuth (CODER + Varun infra):** the default Supabase email sender has
+  a low magic-link rate limit. Configure a real SMTP provider in Supabase Auth to lift it
+  (Varun: dashboard/secrets). Add **Google and/or GitHub OAuth** providers (Varun:
+  register OAuth apps + client id/secret in Supabase; CODER: wire the provider buttons via
+  `signInWithOAuth`, ensure the `/callback` PKCE exchange already in place handles them —
+  it does). Add the providers' redirect URLs to the Supabase allowlist.

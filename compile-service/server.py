@@ -44,6 +44,23 @@ M4 page-count header (X-Page-Count):
   DEPLOY GATE: this header is new in M4. The client gracefully handles its
   absence (missing header → pageCount undefined → re-pass skipped) so the
   service can be deployed without blocking the existing pipeline.
+
+Overfull \\hbox detection (X-Overfull-Count, X-Overfull-Max-Pt):
+  On a successful compile, the response also includes X-Overfull-Count (number
+  of Overfull \\hbox warnings whose magnitude exceeds the threshold, currently
+  5 pt) and X-Overfull-Max-Pt (the largest magnitude in pt). These are scanned
+  from the compile log (Tectonic stdout+stderr) using a regex — no external
+  library needed. The compile log is internal Tectonic diagnostic output and
+  does not contain resume prose content.
+
+  These headers gate the one-shot overfull shortening re-pass in the route
+  (app/api/tailor/route.ts Step 7c). The client treats absent headers as
+  "no material overfulls" and skips the re-pass gracefully (same pattern as
+  X-Page-Count). Headers are emitted ONLY when overfull_count > 0 to minimise
+  header overhead on clean compiles.
+
+  DEPLOY GATE: these headers are additive. The client gracefully handles their
+  absence, so the service can be deployed without blocking the existing pipeline.
 """
 
 from __future__ import annotations
@@ -227,6 +244,62 @@ def _count_pdf_pages(pdf_bytes: bytes) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Overfull \hbox detection helper
+# ---------------------------------------------------------------------------
+
+# Overfull \hbox threshold (pt): warnings below this magnitude are caused by
+# normal hyphenation and kerning, not by materially over-long text rewrites.
+# 5 pt corresponds roughly to a single character at typical resume font sizes
+# (10–11 pt), which is already comfortably beyond normal tolerance.
+# Warnings at or above this threshold indicate text that genuinely runs past
+# the right margin and should trigger the shortening re-pass.
+_OVERFULL_THRESHOLD_PT: float = 5.0
+
+# Regex for Tectonic/pdflatex Overfull \hbox warnings.
+# Format: "Overfull \hbox (N.NNpt too wide) ..."
+# Captures the floating-point magnitude (N.NN) before "pt too wide".
+# The regex is applied to the combined stdout+stderr log string (not bytes).
+_OVERFULL_RE = re.compile(r"Overfull \\hbox \((\d+(?:\.\d+)?)pt too wide\)")
+
+
+def _parse_overfull_warnings(
+    compile_log: str,
+    threshold_pt: float = _OVERFULL_THRESHOLD_PT,
+) -> tuple[int, float]:
+    """
+    Scan *compile_log* for Overfull \\hbox warnings that exceed *threshold_pt*.
+
+    Returns a tuple of:
+        (count, max_pt)
+    where *count* is the number of warnings above the threshold and *max_pt*
+    is the largest magnitude found (0.0 if none exceed the threshold).
+
+    Privacy: this function operates on the compile log only (Tectonic diagnostic
+    output), which does not contain resume prose content. It is never called with
+    or logged alongside resume/JD text.
+
+    Errors are swallowed — if the scan fails for any reason, (0, 0.0) is returned
+    so the overfull re-pass is conservatively skipped rather than incorrectly
+    triggered.
+    """
+    try:
+        matches = _OVERFULL_RE.findall(compile_log)
+        material: list[float] = []
+        for m in matches:
+            try:
+                pt = float(m)
+            except ValueError:
+                continue
+            if pt >= threshold_pt:
+                material.append(pt)
+        if not material:
+            return 0, 0.0
+        return len(material), max(material)
+    except Exception:  # noqa: BLE001 — never let this propagate
+        return 0, 0.0
+
+
+# ---------------------------------------------------------------------------
 # Route: POST /compile
 # ---------------------------------------------------------------------------
 
@@ -309,6 +382,13 @@ def compile_endpoint() -> Response:
     # M4: Count pages for the X-Page-Count header (best-effort; 0 means unknown).
     page_count = _count_pdf_pages(pdf_bytes)
 
+    # Overfull re-pass: Scan the compile log for material Overfull \hbox warnings.
+    # The log is Tectonic diagnostic output — it does not contain resume prose.
+    # We emit X-Overfull-Count and X-Overfull-Max-Pt only when material overfulls
+    # are found (count > 0), so the client skips the re-pass when the header is
+    # absent (same graceful-degradation pattern as X-Page-Count).
+    overfull_count, overfull_max_pt = _parse_overfull_warnings(compile_log)
+
     response_headers: dict[str, str] = {
         "Content-Length": str(len(pdf_bytes)),
         "X-Request-Id": request_id,
@@ -318,6 +398,13 @@ def compile_endpoint() -> Response:
         # The client skips the re-pass when the header is absent, so omitting
         # an uncertain count is safer than emitting a wrong one.
         response_headers["X-Page-Count"] = str(page_count)
+    if overfull_count > 0:
+        # Only emit overfull headers when material overfulls were detected.
+        # The client treats absent headers as "no material overfulls" and skips
+        # the shortening re-pass — consistent with the page-count approach.
+        response_headers["X-Overfull-Count"] = str(overfull_count)
+        # Round max_pt to 2 decimal places to keep the header compact.
+        response_headers["X-Overfull-Max-Pt"] = f"{overfull_max_pt:.2f}"
 
     return Response(
         pdf_bytes,

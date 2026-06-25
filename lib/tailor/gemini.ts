@@ -44,12 +44,15 @@ import type {
   TailorProvider,
   RepairInput,
   RepairOutput,
+  ShortenInput,
+  ShortenOutput,
 } from "@/lib/types";
 import { encode, decode, assertNoOrphanSentinels } from "@/lib/latex/encode";
 import {
   buildSpanPrompt,
   buildLatexPrompt,
   buildRepairPrompt,
+  buildShorteningPrompt,
   type EncodedSpan,
   type LengthOptions,
 } from "@/lib/tailor/prompt";
@@ -264,6 +267,95 @@ export class GeminiTailorProvider implements TailorProvider {
     assertNoOrphanSentinels(parsed.body);
 
     // Step 6: Decode (INVARIANT §5.1).
+    const decodedBody = decode(parsed.body);
+
+    return {
+      rewritten: { body: decodedBody },
+      keywords: parsed.keywords,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Overfull shortening path (one-shot, best-effort)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * shortenOverfull — ask the model to shorten over-long rewrites after a
+   * successful compile that produced material Overfull \hbox warnings.
+   *
+   * Structurally identical to the initial tailor call — encode before,
+   * guard+decode after. The shortening prompt frames the severity (count + pt)
+   * for the model without ever embedding the raw compile log.
+   *
+   * Privacy: the raw compile log is NEVER passed here. Only the parsed numeric
+   * summary (overfullCount + overfullMaxPt) is forwarded to the prompt builder.
+   */
+  async shortenOverfull(input: ShortenInput): Promise<ShortenOutput> {
+    if (input.path === "span") {
+      return this._shortenSpanPath(input);
+    }
+    return this._shortenBodyPath(input);
+  }
+
+  private async _shortenSpanPath(input: ShortenInput): Promise<ShortenOutput> {
+    const spans = input.originalSpans ?? [];
+
+    // Step 1: Encode each original span (INVARIANT §5.1).
+    const encodedSpans: EncodedSpan[] = spans.map((s) => ({
+      id: s.id,
+      encodedText: encode(s.text),
+    }));
+
+    // Step 2: Build the shortening prompt.
+    const prompt = buildShorteningPrompt({
+      overfullCount: input.overfullCount,
+      overfullMaxPt: input.overfullMaxPt,
+      path: "span",
+      encodedSpans,
+      spanIds: encodedSpans.map((s) => s.id),
+    });
+
+    // Step 3: Call the model.
+    const rawOutput = await this._callModel(prompt);
+
+    // Step 4: Parse the model output (INVARIANT §5.2).
+    const expectedIds = encodedSpans.map((s) => s.id);
+    const parsed = parseSpans(rawOutput, expectedIds);
+
+    // Step 5: Guard before decode (INVARIANT — orphaned-sentinel check).
+    for (const [, encodedText] of Object.entries(parsed.rewritten)) {
+      assertNoOrphanSentinels(encodedText);
+    }
+
+    // Step 6: Decode (INVARIANT §5.1).
+    const rewritten: Record<string, string> = {};
+    for (const [id, encodedText] of Object.entries(parsed.rewritten)) {
+      rewritten[id] = decode(encodedText);
+    }
+    return { rewritten, keywords: parsed.keywords };
+  }
+
+  private async _shortenBodyPath(input: ShortenInput): Promise<ShortenOutput> {
+    // Step 1: Build the shortening prompt (no body encoding needed — the prompt
+    // does not embed the full body for the shortening pass; it uses the original
+    // spans / JD for context only).
+    const prompt = buildShorteningPrompt({
+      overfullCount: input.overfullCount,
+      overfullMaxPt: input.overfullMaxPt,
+      path: "body",
+      jobDescription: input.jobDescription,
+    });
+
+    // Step 2: Call the model.
+    const rawOutput = await this._callModel(prompt);
+
+    // Step 3: Parse (INVARIANT §5.2).
+    const parsed = parseLatex(rawOutput);
+
+    // Step 4: Guard before decode.
+    assertNoOrphanSentinels(parsed.body);
+
+    // Step 5: Decode (INVARIANT §5.1).
     const decodedBody = decode(parsed.body);
 
     return {

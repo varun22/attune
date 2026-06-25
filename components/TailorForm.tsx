@@ -53,6 +53,9 @@ export interface TailorFormProps {
   initialLatex?: string;
   /** Pre-populate the name field. */
   initialName?: string;
+  /** When non-null, show a "Pre-filled from <name>" hint near the LaTeX
+   * field so the user sees the resume is already loaded. */
+  prefillName?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +174,7 @@ export function TailorForm({
   hasResult = false,
   initialLatex = "",
   initialName = "",
+  prefillName = null,
 }: TailorFormProps) {
   const [latex, setLatex] = useState(initialLatex);
   const [jd, setJd] = useState("");
@@ -416,7 +420,7 @@ export function TailorForm({
           onChange={(e) => setLatex(e.target.value)}
           placeholder={"\\documentclass{article}\n\\begin{document}\n% paste your full .tex source here\n\\end{document}"}
           aria-required="true"
-          aria-describedby="latex-hint"
+          aria-describedby={prefillName ? "latex-prefill-hint" : "latex-hint"}
           spellCheck={false}
           autoComplete="off"
           style={{
@@ -437,7 +441,22 @@ export function TailorForm({
           onFocus={(e) => { e.target.style.borderColor = "var(--color-amber)"; }}
           onBlur={(e) => { e.target.style.borderColor = "var(--color-ink-faint)"; }}
         />
-        <FieldHint id="latex-hint">Paste the full .tex source of your resume.</FieldHint>
+        {prefillName ? (
+          <p
+            id="latex-prefill-hint"
+            style={{
+              fontFamily: "var(--font-body)",
+              fontSize: "var(--text-body-xs)",
+              color: "var(--color-ink-light)",
+              marginTop: "0.25rem",
+              lineHeight: 1.4,
+            }}
+          >
+            Pre-filled from &ldquo;{prefillName}&rdquo; — paste a job description and tailor.
+          </p>
+        ) : (
+          <FieldHint id="latex-hint">Paste the full .tex source of your resume.</FieldHint>
+        )}
       </section>
 
       {/* Job description */}

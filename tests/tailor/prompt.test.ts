@@ -27,7 +27,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { buildSpanPrompt, buildLatexPrompt, type EncodedSpan, type LengthOptions } from "@/lib/tailor/prompt";
+import { buildSpanPrompt, buildLatexPrompt, buildShorteningPrompt, type EncodedSpan, type LengthOptions, type OverfullContext } from "@/lib/tailor/prompt";
 import { encode, SENTINEL, BKSL_TOKEN, ESC_TOKEN } from "@/lib/latex/encode";
 
 // ---------------------------------------------------------------------------
@@ -501,5 +501,180 @@ describe("M4 length control — buildLatexPrompt also accepts length options", (
     const p1 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD, opts);
     const p2 = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD, opts);
     expect(p1).toBe(p2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Layer 1: Line length discipline rule
+// ---------------------------------------------------------------------------
+
+describe("Line length discipline — buildSpanPrompt contains the length discipline rule", () => {
+  it("contains a rule about not exceeding the original span length", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    // Must mention length discipline in terms of character count or length.
+    expect(lower).toMatch(/no longer than|must not.*longer|same.*length|character count/);
+  });
+
+  it("mentions the ~10% overage tolerance", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    expect(prompt).toMatch(/10%/);
+  });
+
+  it("warns about text running off the page / right margin", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/overflow|right margin|off the page|running.*page/);
+  });
+
+  it("advises leaving a span unchanged when it cannot be shortened", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/leave.*unchanged|unchanged/);
+  });
+
+  it("instructs shorter rewrites are acceptable", () => {
+    const prompt = buildSpanPrompt(SAMPLE_SPANS, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/shorter.*fine|shorter.*ok|shorter is/);
+  });
+});
+
+describe("Line length discipline — buildLatexPrompt contains the length discipline rule", () => {
+  it("contains a rule about not exceeding the original length", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/no longer than|must not.*longer|same.*character.*count|approximately.*same/);
+  });
+
+  it("mentions the ~10% overage tolerance", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    expect(prompt).toMatch(/10%/);
+  });
+
+  it("warns about overflow / right margin", () => {
+    const prompt = buildLatexPrompt(SAMPLE_ENCODED_BODY, SAMPLE_JD);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/overflow|right margin|off the page/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildShorteningPrompt — overfull shortening re-pass (Layer 2)
+// ---------------------------------------------------------------------------
+
+const SAMPLE_OVERFULL_SPAN_CTX: OverfullContext = {
+  overfullCount: 3,
+  overfullMaxPt: 12.45,
+  path: "span",
+  encodedSpans: SAMPLE_SPANS,
+  spanIds: SAMPLE_SPANS.map((s) => s.id),
+};
+
+const SAMPLE_OVERFULL_BODY_CTX: OverfullContext = {
+  overfullCount: 1,
+  overfullMaxPt: 6.0,
+  path: "body",
+  jobDescription: SAMPLE_JD,
+};
+
+describe("buildShorteningPrompt — span path", () => {
+  it("includes the overfull count in the prompt", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(prompt).toMatch(/3 line/);
+  });
+
+  it("includes the overfull max pt value in the prompt", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(prompt).toMatch(/12\.45/);
+  });
+
+  it("instructs the model to shorten longest rewrites", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/shorten|tighten|shorter|concise/);
+  });
+
+  it("contains the no-fabrication rule", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(prompt.toLowerCase()).toMatch(/fabricat|must not invent/);
+  });
+
+  it("contains the sentinel immutability rule", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(prompt).toContain(SENTINEL);
+    expect(prompt).toContain(BKSL_TOKEN);
+    expect(prompt).toContain(ESC_TOKEN);
+  });
+
+  it("contains the no-backslash rule", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    const lower = prompt.toLowerCase();
+    expect(lower).toMatch(/never type a backslash|never.*type.*backslash/);
+  });
+
+  it("includes the <spans> output schema", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(prompt).toContain("<spans>");
+    expect(prompt).toContain("</spans>");
+    expect(prompt).toContain("<keywords>");
+    expect(prompt).toContain("</keywords>");
+  });
+
+  it("embeds the original span ids in the prompt", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    for (const span of SAMPLE_SPANS) {
+      expect(prompt).toContain(span.id);
+    }
+  });
+
+  it("is a pure function — same inputs produce same output", () => {
+    const p1 = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    const p2 = buildShorteningPrompt(SAMPLE_OVERFULL_SPAN_CTX);
+    expect(p1).toBe(p2);
+  });
+
+  it("produces a valid string even with zero overfull lines (edge case)", () => {
+    const zeroCtx: OverfullContext = { ...SAMPLE_OVERFULL_SPAN_CTX, overfullCount: 0, overfullMaxPt: 0 };
+    const prompt = buildShorteningPrompt(zeroCtx);
+    expect(typeof prompt).toBe("string");
+    expect(prompt.length).toBeGreaterThan(100);
+  });
+});
+
+describe("buildShorteningPrompt — body path", () => {
+  it("includes the overfull count in the prompt", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_BODY_CTX);
+    expect(prompt).toMatch(/1 line/);
+  });
+
+  it("includes the overfull max pt value in the prompt", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_BODY_CTX);
+    expect(prompt).toMatch(/6\.00/);
+  });
+
+  it("includes the <latex> output schema", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_BODY_CTX);
+    expect(prompt).toContain("<latex>");
+    expect(prompt).toContain("</latex>");
+    expect(prompt).toContain("<keywords>");
+    expect(prompt).toContain("</keywords>");
+  });
+
+  it("contains the no-fabrication rule", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_BODY_CTX);
+    expect(prompt.toLowerCase()).toMatch(/fabricat|must not invent/);
+  });
+
+  it("embeds the job description when provided", () => {
+    const prompt = buildShorteningPrompt(SAMPLE_OVERFULL_BODY_CTX);
+    expect(prompt).toContain("TypeScript");
+  });
+
+  it("does not embed the JD when not provided", () => {
+    const ctxNoJD: OverfullContext = { overfullCount: 1, overfullMaxPt: 6.0, path: "body" };
+    const prompt = buildShorteningPrompt(ctxNoJD);
+    // Should not contain JD-specific content from SAMPLE_JD
+    expect(prompt).not.toContain("TypeScript");
   });
 });
