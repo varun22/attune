@@ -17,6 +17,19 @@ import { publicSchema, parseEnv } from "@/lib/env.schemas";
 
 // ---------------------------------------------------------------------------
 // Parsed export — runs at module load; throws on missing/malformed vars.
+//
+// IMPORTANT: each NEXT_PUBLIC_ var is read as a *direct, literal* member access
+// (process.env.NEXT_PUBLIC_X) so Next.js/webpack statically inlines the value
+// into the browser bundle. Passing the whole `process.env` object here would
+// leave these `undefined` in the client (webpack does not materialize a full
+// process.env object for the browser), reintroducing the env-validation crash.
 // ---------------------------------------------------------------------------
 
-export const publicEnv = parseEnv(publicSchema, process.env, "public");
+export const publicEnv = parseEnv(
+  publicSchema,
+  {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  },
+  "public",
+);

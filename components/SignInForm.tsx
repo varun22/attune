@@ -41,8 +41,10 @@ export function SignInForm() {
         const { error } = await supabase.auth.signInWithOtp({
           email: trimmedEmail,
           options: {
-            // Redirect to the auth callback which exchanges the code for a session
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
+            // Redirect to the auth callback which exchanges the code for a session.
+            // The route is app/(auth)/callback/route.ts; the (auth) route group is
+            // stripped from the URL, so the real path is /callback (NOT /auth/callback).
+            emailRedirectTo: `${window.location.origin}/callback`,
           },
         });
 
