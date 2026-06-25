@@ -303,7 +303,7 @@ describe("M6 compile repair — success on first repair attempt", () => {
       const decoded = Buffer.from(body.pdfBase64, "base64");
       expect(decoded[0]).toBe(0x25); // %
       expect(decoded[1]).toBe(0x50); // P
-      expect(Array.isArray(body.keywords)).toBe(true);
+      expect(typeof body.keywordAnalysis).toBe("object");
     } else {
       // Force the test to fail with a clear message if we got ok:false.
       expect(body.ok).toBe(true);

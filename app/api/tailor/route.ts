@@ -47,7 +47,8 @@ import { getJobDescription } from "@/lib/jd/getJobDescription";
 import { extractSpans } from "@/lib/latex/split";
 import { reassemble } from "@/lib/latex/reassemble";
 import { compile } from "@/lib/compile/client";
-import type { TailorProvider, TailorApiResponse, CompileResult } from "@/lib/types";
+import type { TailorProvider, TailorApiResponse, CompileResult, KeywordAnalysis } from "@/lib/types";
+import { analyzeKeywords, stripLatex } from "@/lib/tailor/keywordAnalysis";
 import { getTestOverrides } from "@/lib/tailor/route-overrides";
 import { SentinelIntegrityError } from "@/lib/latex/encode";
 import { sanitizeRewrite } from "@/lib/latex/sanitize";
@@ -654,6 +655,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // runtime used by Next.js API routes.
   const pdfBase64 = Buffer.from(compileResult.pdfBytes).toString("base64");
 
+  // -------------------------------------------------------------------------
+  // Keyword analysis — deterministic server-side classification.
+  //
+  // Compute after the final compile succeeds so `tailoredLatex` holds the
+  // exact source that produced the returned PDF (post-repair, post-repass).
+  //
+  // Privacy: stripLatex is called here in the route but the resulting plain
+  // text is passed directly into analyzeKeywords and never logged.
+  // -------------------------------------------------------------------------
+  const keywordAnalysis: KeywordAnalysis = analyzeKeywords(
+    keywords,
+    stripLatex(latex),           // original base resume — plain-text view
+    stripLatex(tailoredLatex),   // final tailored resume — plain-text view
+  );
+
   // Resolve the display name (defaults to "Resume N" when requestedName is blank).
   // This runs under the authenticated supabaseClient so the count is user-scoped.
   const nameResult = await resolveDisplayName(supabaseClient, userId, requestedName);
@@ -687,12 +703,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       // Fall through: tailoringId stays null, PDF still returned below.
     } else {
       // 8b. Insert the tailorings row only if the upload succeeded.
+      // For the `keywords` column we store the union of integrated + alreadyPresent
+      // (i.e. covered keywords) so history display shows what was relevant. The full
+      // KeywordAnalysis with buckets is returned in the API response only.
+      const coveredKeywords = [
+        ...keywordAnalysis.alreadyPresent,
+        ...keywordAnalysis.integrated,
+      ];
       const snippet = toJdSnippet(cleanedJd);
       const insertResult = await insertTailoring(supabaseClient, {
         user_id: userId,
         name: resolvedName,
         jd_snippet: snippet,
-        keywords,
+        keywords: coveredKeywords,
         pdf_path: storagePath,
         latex: tailoredLatex,
         source_latex: latex,
@@ -714,13 +737,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // tailoringId stays null — degrade gracefully.
   }
 
+  // Backward-compat flat keyword list: covered keywords (integrated + alreadyPresent).
+  // The frontend currently consumes `keywords: string[]`; `keywordAnalysis` is the
+  // new structured shape. Both are returned until the frontend migrates.
+  const flatKeywords = [
+    ...keywordAnalysis.alreadyPresent,
+    ...keywordAnalysis.integrated,
+  ];
+
   return NextResponse.json(
     {
       ok: true,
       tailoringId,
       name: resolvedName,
       pdfBase64,
-      keywords,
+      keywordAnalysis,
+      tailoredLatex,
+      keywords: flatKeywords,
     } satisfies TailorApiResponse,
     { status: 200 },
   );

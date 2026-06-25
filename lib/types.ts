@@ -320,13 +320,38 @@ export interface TailorApiRequest {
 }
 
 /**
+ * KeywordAnalysis — deterministic classification of the JD's relevant keywords
+ * after a tailoring run, computed by comparing the original resume text against
+ * the final tailored text. `score` is a 0–100 coverage percentage.
+ *
+ * Classification is done server-side by lib/tailor/keywordAnalysis.ts using
+ * plain-text views of both resumes (LaTeX stripped). It is NOT self-reported by
+ * the model — the model's keyword output is only the candidate list.
+ */
+export interface KeywordAnalysis {
+  /** JD keywords newly introduced by tailoring (present in tailored, absent in base). */
+  integrated: string[];
+  /** JD keywords already in the base resume before tailoring (not "new" wins). */
+  alreadyPresent: string[];
+  /** Relevant JD keywords still absent from the tailored resume (gaps). */
+  missing: string[];
+  /** Coverage score 0–100 = round(100 * (integrated + alreadyPresent) / total). 0 when total is 0. */
+  score: number;
+}
+
+/**
  * TailorApiResponse — shape of the JSON envelope from POST /api/tailor.
  *
  * ## Shape rationale (M5 decision)
  *
  * On success the response is a JSON envelope containing:
  *   - `pdfBase64`: the compiled PDF as a base64-encoded string.
- *   - `keywords`: extracted JD-relevant keywords to display in the UI.
+ *   - `keywordAnalysis`: deterministic classification of JD keywords vs. base
+ *     and tailored resume text. Replaces the flat `keywords` array so the UI
+ *     can show what was newly integrated vs already present vs still missing.
+ *   - `tailoredLatex`: the final, fully-decoded, compile-ready .tex source —
+ *     the exact source that produced the returned PDF. Returned so the user
+ *     can download the .tex directly. Never logged.
  *   - `tailoringId`: null in M5 (no persistence yet); M7 will fill this in.
  *
  * Why base64 JSON envelope (not raw binary body + headers):
@@ -356,6 +381,14 @@ export type TailorApiResponse =
       tailoringId: string | null; // null if persistence failed (graceful degrade); non-null UUID when persisted
       name: string;               // resolved display name ("Resume N" or the user-supplied name)
       pdfBase64: string;          // base64-encoded PDF bytes (starts with "JVBE...")
+      keywordAnalysis: KeywordAnalysis; // deterministic keyword classification (server-computed)
+      tailoredLatex: string;           // final decoded .tex that produced the PDF; never logged
+      /**
+       * Flat list of covered keywords (union of keywordAnalysis.integrated and
+       * keywordAnalysis.alreadyPresent). Retained for backward compatibility while
+       * the frontend migrates to `keywordAnalysis`. Use `keywordAnalysis` for new
+       * UI features that need bucket-level detail.
+       */
       keywords: string[];
     }
   | {

@@ -29,7 +29,7 @@
 "use client";
 
 import { useState, useCallback, useRef } from "react";
-import type { TailorApiRequest, TailorApiResponse } from "@/lib/types";
+import type { TailorApiRequest, TailorApiResponse, KeywordAnalysis } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -37,7 +37,8 @@ import type { TailorApiRequest, TailorApiResponse } from "@/lib/types";
 
 export interface TailorResult {
   pdfBase64: string;
-  keywords: string[];
+  keywordAnalysis: KeywordAnalysis;
+  tailoredLatex: string;
   tailoringId: string | null;
   name: string;
 }
@@ -85,6 +86,21 @@ export function downloadPdf(pdfBase64: string, filename = "tailored-resume.pdf")
   }
   const byteArray = new Uint8Array(byteNums);
   const blob = new Blob([byteArray], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadText(text: string, filename = "tailored-resume.tex"): void {
+  const blob = new Blob([text], { type: "text/x-tex" });
   const url = URL.createObjectURL(blob);
 
   const link = document.createElement("a");
@@ -236,7 +252,8 @@ export function TailorForm({
 
         onSuccess({
           pdfBase64: parsed.pdfBase64,
-          keywords: parsed.keywords,
+          keywordAnalysis: parsed.keywordAnalysis,
+          tailoredLatex: parsed.tailoredLatex,
           tailoringId: parsed.tailoringId,
           name: parsed.name,
         });
@@ -483,13 +500,13 @@ export function TailorForm({
               fontSize: "var(--text-body-xs)",
               color: "var(--color-ink-light)",
               marginBottom: "0.375rem",
-              float: "left",
+              display: "block",
               width: "100%",
             }}
           >
             Is your current resume one page?
           </legend>
-          <div style={{ display: "flex", gap: "0.625rem", marginTop: "0.375rem" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.625rem", marginTop: "0.375rem" }}>
             <RadioOption
               name="sourceIsOnePage"
               id="source-one-page-yes"
@@ -529,13 +546,13 @@ export function TailorForm({
               fontSize: "var(--text-body-xs)",
               color: "var(--color-ink-light)",
               marginBottom: "0.375rem",
-              float: "left",
+              display: "block",
               width: "100%",
             }}
           >
             Should the output be one page or longer?
           </legend>
-          <div style={{ display: "flex", gap: "0.625rem", marginTop: "0.375rem" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.625rem", marginTop: "0.375rem" }}>
             <RadioOption
               name="targetLength"
               id="target-one-page"

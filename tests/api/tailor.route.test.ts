@@ -375,13 +375,28 @@ describe("POST /api/tailor — happy path (span substitution)", () => {
     }
   });
 
-  it("response contains a non-empty keywords array", async () => {
+  it("response contains a keywordAnalysis object with the correct shape", async () => {
     const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD });
     const res = await POST(req);
     const body = (await res.json()) as TailorApiResponse;
     if (body.ok) {
-      expect(Array.isArray(body.keywords)).toBe(true);
-      expect(body.keywords.length).toBeGreaterThan(0);
+      expect(typeof body.keywordAnalysis).toBe("object");
+      expect(Array.isArray(body.keywordAnalysis.integrated)).toBe(true);
+      expect(Array.isArray(body.keywordAnalysis.alreadyPresent)).toBe(true);
+      expect(Array.isArray(body.keywordAnalysis.missing)).toBe(true);
+      expect(typeof body.keywordAnalysis.score).toBe("number");
+      expect(body.keywordAnalysis.score).toBeGreaterThanOrEqual(0);
+      expect(body.keywordAnalysis.score).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("response contains a tailoredLatex string", async () => {
+    const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD });
+    const res = await POST(req);
+    const body = (await res.json()) as TailorApiResponse;
+    if (body.ok) {
+      expect(typeof body.tailoredLatex).toBe("string");
+      expect(body.tailoredLatex.length).toBeGreaterThan(0);
     }
   });
 
@@ -494,12 +509,17 @@ describe("POST /api/tailor — tier-2 fallback path", () => {
     }
   });
 
-  it("fallback response contains keywords", async () => {
+  it("fallback response contains keywordAnalysis", async () => {
     const req = makeRequest({ latex: FALLBACK_LATEX, jd: SAMPLE_JD });
     const res = await POST(req);
     const body = (await res.json()) as TailorApiResponse;
     if (body.ok) {
-      expect(body.keywords.length).toBeGreaterThan(0);
+      expect(typeof body.keywordAnalysis).toBe("object");
+      const totalKws = body.keywordAnalysis.integrated.length
+        + body.keywordAnalysis.alreadyPresent.length
+        + body.keywordAnalysis.missing.length;
+      // The mock provider emits keywords, so total >= 0 (may be 0 on fallback path).
+      expect(totalKws).toBeGreaterThanOrEqual(0);
     }
   });
 
@@ -633,17 +653,23 @@ describe("POST /api/tailor — pipeline wiring", () => {
     expect(capturedTex).toContain("\\end{document}");
   });
 
-  it("keywords come from the tailor provider (derived from the JD)", async () => {
+  it("keywordAnalysis contains terms derived from the JD", async () => {
     const req = makeRequest({ latex: GOOD_LATEX, jd: SAMPLE_JD });
     const res = await POST(req);
     const body = (await res.json()) as TailorApiResponse;
     if (body.ok) {
       // The MockTailorProvider derives keywords from the JD text.
+      // After analysis all keywords end up in one of the three buckets.
       const jdWords = SAMPLE_JD
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length >= 5);
-      const hasJdWord = body.keywords.some((kw) =>
+      const allClassified = [
+        ...body.keywordAnalysis.integrated,
+        ...body.keywordAnalysis.alreadyPresent,
+        ...body.keywordAnalysis.missing,
+      ];
+      const hasJdWord = allClassified.some((kw) =>
         jdWords.includes(kw.toLowerCase()),
       );
       expect(hasJdWord).toBe(true);

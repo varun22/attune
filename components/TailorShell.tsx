@@ -37,8 +37,8 @@ import { useState, useCallback, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { TailorForm } from "./TailorForm";
 import { PdfPreviewDynamic } from "./PdfPreviewDynamic";
-import { KeywordList } from "./KeywordList";
-import { downloadPdf } from "./TailorForm";
+import { KeywordScore, KeywordGroup } from "./KeywordList";
+import { downloadPdf, downloadText } from "./TailorForm";
 import type { TailorResult } from "./TailorForm";
 
 // ---------------------------------------------------------------------------
@@ -73,7 +73,7 @@ function TailorShellSkeleton() {
   return (
     <div
       style={{
-        flex: 1,
+        height: "calc(100dvh - 3.25rem)",
         display: "grid",
         gridTemplateColumns: "19rem 1fr 15rem",
         overflow: "hidden",
@@ -160,12 +160,25 @@ function TailorShellInner() {
     downloadPdf(result.pdfBase64, `${safeName || "tailored-resume"}-${ts}.pdf`);
   }, [result]);
 
+  const handleDownloadTex = useCallback(() => {
+    if (!result) return;
+    const ts = new Date().toISOString().slice(0, 10);
+    const safeName = result.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    downloadText(result.tailoredLatex, `${safeName || "tailored-resume"}-${ts}.tex`);
+  }, [result]);
+
   const dataUri = result ? `data:application/pdf;base64,${result.pdfBase64}` : null;
 
   return (
     <div
       style={{
-        flex: 1,
+        // Own the exact space below the 3.25rem AppNav — no page scroll.
+        // flex:1 can exceed the viewport by a few px depending on browser rounding;
+        // a fixed calc() height prevents that without touching the shared layout.
+        height: "calc(100dvh - 3.25rem)",
         display: "grid",
         gridTemplateColumns: "19rem 1fr 15rem",
         gridTemplateRows: "1fr",
@@ -182,6 +195,8 @@ function TailorShellInner() {
           borderRight: "1px solid var(--color-paper-dark)",
           backgroundColor: "var(--color-paper-dark)",
           overflowY: "auto",
+          overflowX: "hidden",
+          minWidth: 0,
           padding: "1.5rem",
           display: "flex",
           flexDirection: "column",
@@ -357,6 +372,8 @@ function TailorShellInner() {
           borderLeft: "1px solid var(--color-paper-dark)",
           backgroundColor: "var(--color-paper-dark)",
           overflowY: "auto",
+          overflowX: "hidden",
+          minWidth: 0,
           padding: "1.5rem",
           display: "flex",
           flexDirection: "column",
@@ -419,9 +436,49 @@ function TailorShellInner() {
                   marginTop: 0,
                 }}
               >
-                Keywords woven in
+                Keywords
               </h2>
-              <KeywordList keywords={result.keywords} labelledById="keywords-heading" />
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+                {/* Coverage score meter */}
+                <KeywordScore score={result.keywordAnalysis.score} />
+
+                {/* Three keyword groups — each hides itself when empty */}
+                <KeywordGroup
+                  headingId="kw-integrated-heading"
+                  label="Newly integrated"
+                  keywords={result.keywordAnalysis.integrated}
+                  variant="integrated"
+                />
+                <KeywordGroup
+                  headingId="kw-present-heading"
+                  label="Already in your resume"
+                  keywords={result.keywordAnalysis.alreadyPresent}
+                  variant="present"
+                />
+                <KeywordGroup
+                  headingId="kw-missing-heading"
+                  label="Not covered"
+                  keywords={result.keywordAnalysis.missing}
+                  variant="missing"
+                />
+
+                {/* Graceful empty state — all three arrays empty */}
+                {result.keywordAnalysis.integrated.length === 0 &&
+                  result.keywordAnalysis.alreadyPresent.length === 0 &&
+                  result.keywordAnalysis.missing.length === 0 && (
+                  <p
+                    style={{
+                      fontFamily: "var(--font-body)",
+                      fontSize: "var(--text-body-sm)",
+                      color: "var(--color-ink-light)",
+                      margin: 0,
+                    }}
+                  >
+                    No keywords identified.
+                  </p>
+                )}
+              </div>
             </section>
 
             <hr style={{ border: "none", borderTop: "1px solid var(--color-ink-faint)", margin: 0 }} />
@@ -443,36 +500,88 @@ function TailorShellInner() {
               >
                 Download
               </h2>
-              <button
-                type="button"
-                onClick={handleDownload}
-                aria-label={`Download tailored resume "${result.name}" as PDF`}
-                style={{
-                  width: "100%",
-                  padding: "0.625rem 1rem",
-                  backgroundColor: "var(--color-ink)",
-                  color: "var(--color-paper)",
-                  fontFamily: "var(--font-body)",
-                  fontSize: "var(--text-body-sm)",
-                  fontWeight: 500,
-                  borderRadius: "var(--radius-md)",
-                  border: "none",
-                  cursor: "pointer",
-                  letterSpacing: "0.01em",
-                  transition: "background-color 0.12s",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "0.5rem",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink-light)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink)"; }}
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M7 1v8M4 7l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Download PDF
-              </button>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                {/* Primary: Download PDF */}
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  aria-label={`Download tailored resume "${result.name}" as PDF`}
+                  style={{
+                    width: "100%",
+                    padding: "0.625rem 1rem",
+                    backgroundColor: "var(--color-ink)",
+                    color: "var(--color-paper)",
+                    fontFamily: "var(--font-body)",
+                    fontSize: "var(--text-body-sm)",
+                    fontWeight: 500,
+                    borderRadius: "var(--radius-md)",
+                    border: "none",
+                    cursor: "pointer",
+                    letterSpacing: "0.01em",
+                    transition: "background-color 0.12s",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "0.5rem",
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink-light)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-ink)"; }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path d="M7 1v8M4 7l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  Download PDF
+                </button>
+
+                {/* Secondary: Download .tex */}
+                <button
+                  type="button"
+                  onClick={handleDownloadTex}
+                  aria-label={`Download tailored resume LaTeX source for "${result.name}"`}
+                  style={{
+                    width: "100%",
+                    padding: "0.5rem 1rem",
+                    backgroundColor: "transparent",
+                    color: "var(--color-ink-light)",
+                    fontFamily: "var(--font-body)",
+                    fontSize: "var(--text-body-sm)",
+                    fontWeight: 400,
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--color-ink-faint)",
+                    cursor: "pointer",
+                    letterSpacing: "0.01em",
+                    transition: "border-color 0.12s, color 0.12s",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "0.5rem",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = "var(--color-ink-light)";
+                    e.currentTarget.style.color = "var(--color-ink)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = "var(--color-ink-faint)";
+                    e.currentTarget.style.color = "var(--color-ink-light)";
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path d="M7 1v8M4 7l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  Download .tex
+                </button>
+                <p
+                  style={{
+                    fontFamily: "var(--font-body)",
+                    fontSize: "var(--text-body-xs)",
+                    color: "var(--color-ink-light)",
+                    margin: 0,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  The .tex source lets you tweak formatting by hand in any LaTeX editor.
+                </p>
+              </div>
             </section>
           </>
         ) : (
