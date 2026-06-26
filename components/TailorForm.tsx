@@ -28,7 +28,7 @@
 
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import type { TailorApiRequest, TailorApiResponse, KeywordAnalysis } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
@@ -56,13 +56,16 @@ export interface TailorFormProps {
   /** When non-null, show a "Pre-filled from <name>" hint near the LaTeX
    * field so the user sees the resume is already loaded. */
   prefillName?: string | null;
+  /** Notifies the parent when a run starts/ends and which stage it's in, so
+   * the center PDF panel can render an in-progress skeleton (§8.7). */
+  onLoadingChange?: (loading: boolean, stage: LoadingStage) => void;
 }
 
 // ---------------------------------------------------------------------------
 // Loading stages
 // ---------------------------------------------------------------------------
 
-type LoadingStage = "tailoring" | "compiling";
+export type LoadingStage = "tailoring" | "compiling";
 
 const STAGE_LABELS: Record<LoadingStage, string> = {
   tailoring: "Attuning your wording…",
@@ -175,6 +178,7 @@ export function TailorForm({
   initialLatex = "",
   initialName = "",
   prefillName = null,
+  onLoadingChange,
 }: TailorFormProps) {
   const [latex, setLatex] = useState(initialLatex);
   const [jd, setJd] = useState("");
@@ -192,6 +196,12 @@ export function TailorForm({
       stageTimerRef.current = null;
     }
   }, []);
+
+  // Surface run state to the parent (shell) so the center PDF panel can show
+  // an in-progress skeleton in sync with the left-panel stage indicator (§8.7).
+  useEffect(() => {
+    onLoadingChange?.(loading, stage);
+  }, [loading, stage, onLoadingChange]);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent<HTMLFormElement>) => {

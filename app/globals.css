@@ -195,6 +195,44 @@ label:has(.sr-only:focus-visible) {
   50%       { opacity: 0.4; transform: scale(0.75); }
 }
 
+/* Center PDF-area loading skeleton — a soft amber highlight sweeps across the
+   document-shaped placeholder while a run is in progress, then resolves into
+   the real preview. On-brand: paper ground, single amber accent, no glass. */
+@keyframes skeleton-shimmer {
+  0%   { transform: translateX(-130%); }
+  100% { transform: translateX(130%); }
+}
+
+.pdf-skeleton-shimmer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pdf-skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(224 155 82 / 0.16) 50%,
+    transparent 100%
+  );
+  animation: skeleton-shimmer 1.9s ease-in-out infinite;
+}
+
+/* Respect reduced-motion: hold a static, non-animated placeholder. */
+@media (prefers-reduced-motion: reduce) {
+  .pdf-skeleton-shimmer::after {
+    animation: none;
+    background: none;
+  }
+}
+
 /* Skip-to-main link — visually hidden until focused ---------------------- */
 .skip-to-main {
   position: absolute;

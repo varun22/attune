@@ -39,7 +39,7 @@ import { TailorForm } from "./TailorForm";
 import { PdfPreviewDynamic } from "./PdfPreviewDynamic";
 import { KeywordScore, KeywordGroup } from "./KeywordList";
 import { downloadPdf, downloadText } from "./TailorForm";
-import type { TailorResult } from "./TailorForm";
+import type { TailorResult, LoadingStage } from "./TailorForm";
 
 // ---------------------------------------------------------------------------
 // sessionStorage key for the "tailor from this base" prefill mechanism.
@@ -99,6 +99,8 @@ function TailorShellInner() {
 
   const [prefill, setPrefill] = useState<PrefillData | null>(null);
   const [result, setResult] = useState<TailorResult | null>(null);
+  // Non-null while a run is in progress; drives the center PDF-area skeleton.
+  const [runStage, setRunStage] = useState<LoadingStage | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [noticeTimer, setNoticeTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
 
@@ -149,6 +151,10 @@ function TailorShellInner() {
   const handleNewTailoring = useCallback(() => {
     handleReset();
   }, [handleReset]);
+
+  const handleLoadingChange = useCallback((loading: boolean, stage: LoadingStage) => {
+    setRunStage(loading ? stage : null);
+  }, []);
 
   const handleDownload = useCallback(() => {
     if (!result) return;
@@ -245,6 +251,7 @@ function TailorShellInner() {
           initialLatex={prefill?.latex ?? ""}
           initialName={prefill ? `${prefill.name} — tailored` : ""}
           prefillName={prefill?.name ?? null}
+          onLoadingChange={handleLoadingChange}
         />
 
         {/* "New Tailoring" — only shown after a result */}
@@ -303,6 +310,7 @@ function TailorShellInner() {
       <main
         id="main-content"
         aria-label="Tailored resume PDF preview"
+        aria-busy={runStage !== null}
         style={{
           overflowY: "auto",
           overflowX: "hidden",
@@ -348,7 +356,9 @@ function TailorShellInner() {
           </div>
         )}
 
-        {dataUri ? (
+        {runStage ? (
+          <PdfLoadingSkeleton stage={runStage} />
+        ) : dataUri ? (
           <div style={{ width: "100%", maxWidth: "44rem" }}>
             <PdfPreviewDynamic dataUri={dataUri} label="Tailored resume PDF preview" />
           </div>
@@ -686,6 +696,101 @@ function EmptyState() {
         }}
       >
         Paste your LaTeX source and a job description, then press &ldquo;Tailor resume&rdquo;.
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// PdfLoadingSkeleton — center panel while a run is in progress (§8.7)
+//
+// A document-shaped placeholder with a soft amber highlight sweeping across it,
+// resolving into the real preview when the run completes. On-brand (paper/ink/
+// amber, no glass/gradient hero). Respects prefers-reduced-motion via the
+// .pdf-skeleton-shimmer rule in globals.css; announces the stage politely.
+// ---------------------------------------------------------------------------
+
+const SKELETON_STAGE_LABELS: Record<LoadingStage, string> = {
+  tailoring: "Attuning your wording to the role…",
+  compiling: "Building your PDF — usually 20–30 s, a touch longer on the first run.",
+};
+
+// Skeleton section shapes — same proportions as the landing-page mockup so the
+// placeholder reads as a real document, not a generic spinner.
+const SKELETON_SECTIONS: { label: number; lines: number[] }[] = [
+  { label: 55, lines: [80, 90, 70, 85] },
+  { label: 60, lines: [75, 95, 65, 80, 88] },
+  { label: 50, lines: [70, 60] },
+];
+
+function PdfLoadingSkeleton({ stage }: { stage: LoadingStage }) {
+  return (
+    <div
+      style={{
+        width: "100%",
+        maxWidth: "44rem",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "1rem",
+      }}
+    >
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={SKELETON_STAGE_LABELS[stage]}
+        style={{
+          width: "100%",
+          aspectRatio: "8.5 / 11",
+          backgroundColor: "var(--color-paper)",
+          border: "1px solid var(--color-ink-faint)",
+          boxShadow: "var(--shadow-lift)",
+          padding: "2.5rem",
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.875rem",
+          position: "relative",
+          overflow: "hidden",
+        }}
+      >
+        {/* Sweeping highlight (animation + reduced-motion handled in globals.css) */}
+        <div className="pdf-skeleton-shimmer" aria-hidden="true" />
+
+        {/* Amber accent */}
+        <div
+          aria-hidden="true"
+          style={{ width: "1.75rem", height: "3px", backgroundColor: "var(--color-amber)", marginBottom: "0.25rem" }}
+        />
+        {/* Name + contact lines */}
+        <div aria-hidden="true" style={{ height: "1rem", width: "52%", backgroundColor: "var(--color-paper-dark)", borderRadius: "2px" }} />
+        <div aria-hidden="true" style={{ height: "0.5rem", width: "68%", backgroundColor: "var(--color-paper-dark)", borderRadius: "2px" }} />
+        <div aria-hidden="true" style={{ height: "1px", backgroundColor: "var(--color-ink-faint)", margin: "0.25rem 0" }} />
+
+        {/* Section blocks */}
+        {SKELETON_SECTIONS.map((section, si) => (
+          <div key={si} aria-hidden="true" style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+            <div style={{ height: "0.6rem", width: `${section.label}%`, backgroundColor: "var(--color-ink-faint)", borderRadius: "1px" }} />
+            {section.lines.map((w, li) => (
+              <div key={li} style={{ height: "0.45rem", width: `${w}%`, backgroundColor: "var(--color-paper-dark)", borderRadius: "1px" }} />
+            ))}
+          </div>
+        ))}
+      </div>
+
+      {/* Stage caption */}
+      <p
+        aria-hidden="true"
+        style={{
+          fontFamily: "var(--font-body)",
+          fontSize: "var(--text-body-sm)",
+          color: "var(--color-ink-light)",
+          margin: 0,
+          textAlign: "center",
+          lineHeight: 1.5,
+          maxWidth: "28rem",
+        }}
+      >
+        {SKELETON_STAGE_LABELS[stage]}
       </p>
     </div>
   );
