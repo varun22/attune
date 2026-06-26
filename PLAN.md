@@ -319,11 +319,11 @@ deploy) plus the §8.6 follow-ups. Supabase keys are in place.
   and apply only the storage-policy section of migration 3. After applying, run the live
   RLS isolation check (user A cannot read user B). **Until applied, /api/history and
   /api/tailor persistence degrade gracefully (tailoringId stays null).**
-- **Compile-service redeploy** (M4 page-count contract): `compile-service/server.py` now
-  sets an `X-Page-Count` header, but the live Cloud Run service is unchanged, so the
-  page-count re-pass is INERT in prod (client gets `pageCount: undefined` → re-pass
-  skipped, no error). Redeploy with the same `gcloud run deploy` as M2 to activate it.
-  Non-breaking rollout (old/new clients both tolerate header presence/absence).
+- **Compile-service redeploy** ✅ DONE 2026-06-25 (project `resutailor-500209`,
+  `resutailor-compile-service` @ us-central1). Ships `X-Page-Count` + `X-Overfull-*`
+  headers, so the page-count re-pass AND the Layer-2 overflow shortening re-pass are now
+  LIVE in prod. NOTE: the two LOW overfull follow-ups in §8.6 (body-path prompt no-op +
+  missing pytest) are now on an ACTIVE path — promote them when next in this lane.
 - Later (not now): confirm prod env vars (`GEMINI_API_KEY`, `COMPILE_SERVICE_URL`/`_TOKEN`);
   Vercel deploy.
 
@@ -359,8 +359,11 @@ deploy) plus the §8.6 follow-ups. Supabase keys are in place.
 
 ### 8.7 — Polish & public-launch backlog (Varun 2026-06-25; PM routes)
 
-Pre-launch product/brand pass. Sequencing: **rebrand decision first** (it gates copy,
-wordmark, and OG metadata), then copy + auth + animation can run in parallel.
+Pre-launch product/brand pass. Order (Varun 2026-06-25): **(1) compile-service redeploy ✅ DONE
+2026-06-25 → (2) Attune rebrand + friendlier copy (one sweep) → (3) center PDF loading
+animation → (4) Supabase SMTP → (5) react-pdf viewer (replace the interim native iframe;
+see §8.6) → (6) Google/GitHub OAuth LAST.** OAuth is gated on Varun registering the OAuth
+apps + adding client id/secret in Supabase, so it stays the final step.
 
 - **Rebrand → "Attune" (Varun chose 2026-06-25):** replaces "ResuTailor" (which collides
   with an existing product). Wordmark/voice: "Attune — attune your resume to the role."
