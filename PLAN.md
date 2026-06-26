@@ -362,12 +362,16 @@ deploy) plus the §8.6 follow-ups. Supabase keys are in place.
 Pre-launch product/brand pass. Sequencing: **rebrand decision first** (it gates copy,
 wordmark, and OG metadata), then copy + auth + animation can run in parallel.
 
-- **⚠ Rebrand (decision — Varun + PM):** "ResuTailor" collides with an existing product
-  doing the same thing. Pick a new name + wordmark before public copy lands. PM to
-  propose candidates (check domain + npm + trademark-ish availability); Varun decides.
-  Touch points once chosen: `AppNav` wordmark, landing copy, `<title>`/OG metadata,
-  `package.json` name, repo/README, Supabase project display name. **Do not mass-rename
-  until the name is locked** — one sweep, not many.
+- **Rebrand → "Attune" (Varun chose 2026-06-25):** replaces "ResuTailor" (which collides
+  with an existing product). Wordmark/voice: "Attune — attune your resume to the role."
+  Availability reality: the bare name is widely taken — npm `attune` (v0.9.0) exists and
+  attune.com/.app/.io/getattune/useattune/tryattune all resolve; `attuneresume.com` had no
+  A record (verify at a registrar). So acquire a qualified domain (e.g. attuneresume.com /
+  attune.cv / joinattune / attunehq) before locking outward URLs. Rename sweep (do as ONE
+  deliberate pass, ideally bundled with the copy rewrite): `AppNav` wordmark, landing +
+  all user-visible copy, `<title>`/OG metadata, `package.json` name, README/docs, code
+  comments mentioning "ResuTailor", Supabase project display name. The functional `[ResuTailor]`
+  env-error prefix and similar internal log tags can rename too but are low-priority/non-user-facing.
 - **Customer-facing copy (FRONTEND):** rewrite UI/landing wording to be friendly,
   warm, and polished — approachable to non-technical customers, "looks like a real
   product." Specifically: **drop the "Tectonic" mention** (users don't need the LaTeX
