@@ -43,7 +43,7 @@ export const serverSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// Pure parse helper — throws a descriptive [ResuTailor]-prefixed error on
+// Pure parse helper — throws a descriptive [Attune]-prefixed error on
 // validation failure, naming the missing variable and referencing .env.example.
 // ---------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ export function parseEnv<T extends z.ZodTypeAny>(
       .map((issue) => `  ${issue.path.join(".")}: ${issue.message}`)
       .join("\n");
     throw new Error(
-      `[ResuTailor] ${label} env validation failed:\n${messages}\n` +
+      `[Attune] ${label} env validation failed:\n${messages}\n` +
         `Check .env.example for the required variable names.`,
     );
   }

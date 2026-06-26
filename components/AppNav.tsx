@@ -53,9 +53,9 @@ export function AppNav() {
           letterSpacing: "-0.01em",
           textDecoration: "none",
         }}
-        aria-label="ResuTailor — go to dashboard"
+        aria-label="Attune — go to dashboard"
       >
-        ResuTailor
+        Attune
       </a>
 
       <nav aria-label="Application navigation">

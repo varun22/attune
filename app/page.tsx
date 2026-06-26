@@ -14,9 +14,9 @@ import type { Metadata } from "next";
 import { LandingClient } from "@/components/LandingClient";
 
 export const metadata: Metadata = {
-  title: "ResuTailor — Tailor your resume to any job description",
+  title: "Attune — attune your resume to every role",
   description:
-    "Paste your LaTeX resume and a job posting. Get a correctly compiled, layout-identical PDF with targeted wording in under a minute.",
+    "Paste in your LaTeX resume and the job posting. Attune rewords it to fit the role and hands back a polished PDF — the exact layout you designed, in under a minute.",
 };
 
 export default function LandingPage() {

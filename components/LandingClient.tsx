@@ -73,7 +73,7 @@ export function LandingClient() {
             letterSpacing: "-0.01em",
           }}
         >
-          ResuTailor
+          Attune
         </span>
         <a
           href="/sign-in"
@@ -127,11 +127,11 @@ export function LandingClient() {
               letterSpacing: "-0.03em",
             }}
           >
-            Your resume,
+            Attune your resume
             <br />
-            tailored to every
+            to every role
             <br />
-            job description.
+            you apply to.
           </h1>
 
           <p
@@ -144,8 +144,9 @@ export function LandingClient() {
               maxWidth: "30rem",
             }}
           >
-            Paste your LaTeX resume and a job posting. Get a correctly compiled,
-            layout-identical PDF with targeted wording — in under a minute.
+            Paste in your LaTeX resume and the job posting. We reword it to fit
+            the role and hand back a polished PDF — the exact layout you
+            designed, ready in under a minute.
           </p>
 
           {/* Feature bullets */}
@@ -160,9 +161,9 @@ export function LandingClient() {
             }}
           >
             {[
-              "LaTeX formatting preserved, byte-for-byte",
-              "JD keywords woven into your experience",
-              "Compile failures auto-repaired",
+              "Your formatting stays exactly as you designed it",
+              "The role's keywords woven naturally into your experience",
+              "Any hiccups fixed for you — you just get the PDF",
             ].map((text) => (
               <li
                 key={text}
@@ -281,7 +282,7 @@ export function LandingClient() {
             color: "var(--color-ink-light)",
           }}
         >
-          ResuTailor — private tool, no crawling.
+          Attune — private tool, no crawling.
         </span>
         <a
           href="/sign-in"

@@ -57,7 +57,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             letterSpacing: "-0.01em",
           }}
         >
-          ResuTailor
+          Attune
         </span>
 
         {/* Bottom editorial copy */}
@@ -81,11 +81,11 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
               maxWidth: "20rem",
             }}
           >
-            Your resume,
+            Attune your resume
             <br />
-            tailored to every
+            to every role
             <br />
-            job description.
+            you apply to.
           </p>
           <p
             style={{
@@ -97,8 +97,9 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
               maxWidth: "22rem",
             }}
           >
-            Paste your LaTeX resume and a job posting. Get a correctly compiled,
-            layout-identical PDF with targeted wording in under a minute.
+            Paste in your LaTeX resume and the job posting. We reword it to fit
+            the role and hand back a polished PDF — the exact layout you
+            designed, ready in under a minute.
           </p>
         </div>
       </div>

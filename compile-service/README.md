@@ -1,6 +1,6 @@
 # compile-service
 
-Stateless Tectonic LaTeX compile service for ResuTailor.
+Stateless Tectonic LaTeX compile service for Attune.
 Runs as a scale-to-zero Cloud Run container.
 
 ## Contract

@@ -168,10 +168,10 @@ describe("parseEnv throw behaviour (shipped function from lib/env.schemas.ts)", 
     );
   });
 
-  it("throw message contains [ResuTailor] prefix", () => {
+  it("throw message contains [Attune] prefix", () => {
     const badEnv = { ...VALID_SERVER_ENV, COMPILE_SERVICE_URL: "bad" };
     expect(() => parseEnv(serverSchema, badEnv, "server")).toThrow(
-      "[ResuTailor]",
+      "[Attune]",
     );
   });
 

@@ -1,5 +1,5 @@
 /**
- * lib/types.ts — Shared contract types for ResuTailor.
+ * lib/types.ts — Shared contract types for Attune.
  *
  * CODER defines and owns this file. FRONTEND imports from here and never edits it.
  * Types are added as milestones define the contracts; nothing is fabricated ahead

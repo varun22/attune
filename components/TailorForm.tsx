@@ -65,13 +65,13 @@ export interface TailorFormProps {
 type LoadingStage = "tailoring" | "compiling";
 
 const STAGE_LABELS: Record<LoadingStage, string> = {
-  tailoring: "Tailoring wording…",
-  compiling: "Compiling PDF…",
+  tailoring: "Attuning your wording…",
+  compiling: "Building your PDF…",
 };
 
 const STAGE_SUBLABELS: Record<LoadingStage, string> = {
-  tailoring: "Analysing the job description and rewriting your resume text.",
-  compiling: "Running Tectonic to compile the LaTeX — this can take 20–30 s on a cold start.",
+  tailoring: "Reading the job posting and reshaping your resume wording to fit it.",
+  compiling: "Compiling your PDF — usually 20–30 s, a touch longer on the first run.",
 };
 
 // Switch to "compiling" label after this many ms (heuristic).
@@ -314,13 +314,13 @@ export function TailorForm({
           <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
             <StepIndicator
               step={1}
-              label="Tailoring wording"
+              label="Attuning wording"
               active={stage === "tailoring"}
               done={stage === "compiling"}
             />
             <StepIndicator
               step={2}
-              label="Compiling PDF"
+              label="Building PDF"
               active={stage === "compiling"}
               done={false}
             />

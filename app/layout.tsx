@@ -1,5 +1,5 @@
 /**
- * app/layout.tsx — Root layout for ResuTailor.
+ * app/layout.tsx — Root layout for Attune.
  *
  * Sets up the HTML shell, loads the design-system fonts via next/font,
  * imports globals.css (the Tailwind v4 @theme entry point), and declares
@@ -39,11 +39,11 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    default: "ResuTailor",
-    template: "%s | ResuTailor",
+    default: "Attune",
+    template: "%s | Attune",
   },
   description:
-    "Re-tailor your resume to any job description in seconds — LaTeX formatting preserved.",
+    "Attune your resume to every role in under a minute — the exact LaTeX layout you designed, preserved.",
   robots: {
     index: false, // private tool; no public crawling
     follow: false,

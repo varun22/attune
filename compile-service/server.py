@@ -89,7 +89,7 @@ app = Flask(__name__)
 _COMPILE_SERVICE_TOKEN = os.environ.get("COMPILE_SERVICE_TOKEN", "")
 if not _COMPILE_SERVICE_TOKEN:
     raise RuntimeError(
-        "[ResuTailor] COMPILE_SERVICE_TOKEN is not set. "
+        "[Attune] COMPILE_SERVICE_TOKEN is not set. "
         "Set it as an env var before starting the service."
     )
 
