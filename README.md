@@ -150,7 +150,8 @@ a tailored, correctly compiled PDF with the layout intact. Auth is email +
 password. A few things are deliberately parked:
 
 - The PDF preview currently uses the browser's native viewer. A richer react-pdf
-  version is on the `wip/react-pdf-viewer` branch, waiting on a browser test.
+  version is on the `wip/react-pdf-viewer` branch, but it still hits a pdfjs
+  bundling crash in the browser, so it's on hold.
 - Forgot-password and email verification are next, which is also when real SMTP
   comes back into the picture.
 - Google/GitHub OAuth is last, since it needs the OAuth apps registered first.
