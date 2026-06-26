@@ -1,11 +1,12 @@
 /**
  * app/(auth)/sign-in/page.tsx — Authentication screen.
  *
- * Editorial layout: left-anchored wordmark and heading, magic-link form.
- * The form lives in SignInForm.tsx (client component with Supabase auth).
+ * Editorial layout: left-anchored wordmark and heading, email + password form.
+ * The form lives in SignInForm.tsx (client component with Supabase auth:
+ * password sign-in + sign-up; email verification is disabled for now).
  *
  * Auth callback errors are surfaced via the `error` query param set by
- * app/(auth)/callback/route.ts when token exchange fails.
+ * app/(auth)/callback/route.ts (the PKCE exchange used by OAuth, deferred).
  *
  * No secrets, no server-only imports. The form uses only NEXT_PUBLIC_* env vars
  * via createSupabaseBrowserClient.
@@ -131,7 +132,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
               letterSpacing: "-0.01em",
             }}
           >
-            Sign in
+            Welcome
           </h1>
           <p
             style={{
@@ -142,7 +143,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
               lineHeight: 1.5,
             }}
           >
-            Enter your email to receive a sign-in link.
+            Sign in to Attune, or create an account to get started.
           </p>
         </div>
 
@@ -165,9 +166,9 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             }}
           >
             {callbackError === "auth_callback_missing_code"
-              ? "Sign-in link is missing or expired. Please request a new one."
+              ? "Sign-in could not be completed. Please try again."
               : callbackError === "auth_callback_exchange_failed"
-                ? "Sign-in failed. Please request a new link."
+                ? "Sign-in failed. Please try again."
                 : "Something went wrong. Please try again."}
           </div>
         )}

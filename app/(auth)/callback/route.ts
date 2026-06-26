@@ -1,10 +1,14 @@
 /**
  * app/(auth)/callback/route.ts — Supabase Auth PKCE code exchange.
  *
- * After a magic-link / OAuth sign-in, Supabase redirects the browser here
- * with a one-time `code` parameter. We exchange it for a session, set the
- * session cookies via the @supabase/ssr server client, then redirect the
- * user into the app.
+ * Used by the OAuth sign-in flow (deferred — see PLAN §8.7): the provider
+ * redirects the browser here with a one-time `code` parameter, which we
+ * exchange for a session, set the session cookies via the @supabase/ssr
+ * server client, then redirect the user into the app.
+ *
+ * NOTE: the email + password / verification-code flow does NOT use this route
+ * (the browser client sets the session cookies directly); it is kept for the
+ * OAuth providers that land last in the §8.7 sequence.
  *
  * This is a route handler (not a page) so it runs server-side only.
  * The `code` is ephemeral and single-use; it is never logged.
