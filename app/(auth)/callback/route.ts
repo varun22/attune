@@ -18,11 +18,21 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
+/**
+ * Only allow app-relative redirect targets. Rejects absolute URLs and
+ * protocol-relative (`//host`) values so a crafted `?next=` cannot turn the
+ * callback into an open redirect. Falls back to the dashboard.
+ */
+function safeNext(raw: string | null): string {
+  if (raw && raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  return "/dashboard";
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  // `next` is where we redirect after a successful sign-in.
-  const next = searchParams.get("next") ?? "/tailor";
+  // Where to land after a successful exchange (dashboard by default).
+  const next = safeNext(searchParams.get("next"));
 
   if (!code) {
     // No code means something went wrong upstream (e.g. user denied OAuth).

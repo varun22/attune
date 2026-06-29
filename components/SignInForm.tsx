@@ -1,11 +1,16 @@
 /**
  * components/SignInForm.tsx
  *
- * Email + password authentication.
+ * Email + password authentication, plus Google OAuth.
  *
  * Two modes, toggled at the top of the form:
  *   - "signin"  — returning user: signInWithPassword → into the app.
  *   - "signup"  — new user: signUp with email + password → into the app.
+ *
+ * "Continue with Google" (signInWithOAuth) sits above both modes. It redirects
+ * to Google and returns via /callback, which exchanges the PKCE code. Requires
+ * the Google provider enabled in the Supabase dashboard (client id/secret +
+ * redirect URLs allowlisted).
  *
  * Email verification (a 6-digit code sent on sign-up) is intentionally
  * DISABLED for now — see the commented "Email verification" block at the
@@ -206,8 +211,74 @@ export function SignInForm() {
     [submitting, mode, handleSignIn, handleSignUp],
   );
 
+  // -------------------------------------------------------------------------
+  // Google OAuth — works for both sign in and sign up. signInWithOAuth redirects
+  // the browser to Google; on return, /callback exchanges the PKCE code and
+  // lands the user on the dashboard. Requires the Google provider to be enabled
+  // in the Supabase dashboard (client id/secret + redirect URLs allowlisted).
+  // -------------------------------------------------------------------------
+  const handleGoogle = useCallback(async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/callback` },
+      });
+      if (oauthError) {
+        setError("Could not start Google sign-in. Please try again.");
+        setSubmitting(false);
+      }
+      // On success the browser navigates away to Google — nothing more to do.
+    } catch {
+      setError("Something went wrong. Please try again.");
+      setSubmitting(false);
+    }
+  }, [submitting]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+      {/* Google OAuth — applies to both sign in and sign up */}
+      <button
+        type="button"
+        onClick={handleGoogle}
+        disabled={submitting}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "0.625rem",
+          width: "100%",
+          padding: "0.625rem 1rem",
+          backgroundColor: "var(--color-paper)",
+          color: "var(--color-ink)",
+          fontFamily: "var(--font-body)",
+          fontSize: "var(--text-body-md)",
+          fontWeight: 500,
+          border: "1px solid var(--color-ink-faint)",
+          borderRadius: "var(--radius-md)",
+          cursor: submitting ? "not-allowed" : "pointer",
+          opacity: submitting ? 0.7 : 1,
+          transition: "border-color 0.12s",
+        }}
+        onMouseEnter={(e) => { if (!submitting) e.currentTarget.style.borderColor = "var(--color-ink-light)"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--color-ink-faint)"; }}
+      >
+        <GoogleIcon />
+        Continue with Google
+      </button>
+
+      {/* "or" divider */}
+      <div aria-hidden="true" style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+        <span style={{ flex: 1, height: "1px", backgroundColor: "var(--color-paper-dark)" }} />
+        <span style={{ fontFamily: "var(--font-body)", fontSize: "var(--text-body-xs)", color: "var(--color-ink-light)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+          or
+        </span>
+        <span style={{ flex: 1, height: "1px", backgroundColor: "var(--color-paper-dark)" }} />
+      </div>
+
       {/* Mode toggle */}
       <div role="tablist" aria-label="Sign in or create an account" style={{ display: "flex", gap: "0.25rem", padding: "0.25rem", backgroundColor: "var(--color-paper-dark)", borderRadius: "var(--radius-md)" }}>
         {(["signin", "signup"] as Mode[]).map((m) => {
@@ -354,6 +425,17 @@ const linkButtonStyle: React.CSSProperties = {
   textDecoration: "underline",
   textUnderlineOffset: "2px",
 };
+
+function GoogleIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.49h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.71-1.57 2.68-3.89 2.68-6.63z" />
+      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.81.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z" />
+      <path fill="#FBBC05" d="M3.97 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.01-2.33z" />
+      <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z" />
+    </svg>
+  );
+}
 
 function ModeSwitchLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
