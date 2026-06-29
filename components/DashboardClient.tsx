@@ -34,9 +34,11 @@ import type {
   TailoringPdfResponse,
   BaseResumeRow,
 } from "@/lib/types";
+import { OnboardingHero, shouldShowOnboarding } from "./OnboardingHero";
 
 const MAX_BASE_RESUMES = 5;
 const PREFILL_STORAGE_KEY = "rt_prefill_base";
+const ONBOARDING_DISMISSED_KEY = "rt_onboarding_dismissed";
 
 // ---------------------------------------------------------------------------
 // Tiny shared style helpers
@@ -105,12 +107,14 @@ function ErrorBanner({ message }: { message: string }) {
 interface AddBaseResumeFormProps {
   onAdded: (row: BaseResumeRow) => void;
   atLimit: boolean;
+  /** Controlled open state — lifted so the onboarding hero can open the form. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
-function AddBaseResumeForm({ onAdded, atLimit }: AddBaseResumeFormProps) {
+function AddBaseResumeForm({ onAdded, atLimit, open, onOpenChange }: AddBaseResumeFormProps) {
   const [name, setName] = useState("");
   const [latex, setLatex] = useState("");
-  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -146,13 +150,13 @@ function AddBaseResumeForm({ onAdded, atLimit }: AddBaseResumeFormProps) {
       onAdded(newRow);
       setName("");
       setLatex("");
-      setOpen(false);
+      onOpenChange(false);
     } catch {
       setError("Could not save base resume. Please try again.");
     } finally {
       setSaving(false);
     }
-  }, [name, latex, onAdded]);
+  }, [name, latex, onAdded, onOpenChange]);
 
   if (atLimit) {
     return (
@@ -177,7 +181,7 @@ function AddBaseResumeForm({ onAdded, atLimit }: AddBaseResumeFormProps) {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => onOpenChange(true)}
         style={{
           alignSelf: "flex-start",
           padding: "0.5rem 1rem",
@@ -323,7 +327,7 @@ function AddBaseResumeForm({ onAdded, atLimit }: AddBaseResumeFormProps) {
         </button>
         <button
           type="button"
-          onClick={() => { setOpen(false); setError(null); setName(""); setLatex(""); }}
+          onClick={() => { onOpenChange(false); setError(null); setName(""); setLatex(""); }}
           disabled={saving}
           style={{
             padding: "0.5rem 1rem",
@@ -623,6 +627,24 @@ export function DashboardClient() {
   // Prevent double-fetch in dev strict mode
   const fetchedRef = useRef(false);
 
+  // Onboarding hero: lifted add-form open state, dismissal flag, and a ref to
+  // the base-resume section so the hero's CTA can scroll the form into view.
+  const [addFormOpen, setAddFormOpen] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const basesSectionRef = useRef<HTMLElement | null>(null);
+
+  // Read the dismissal flag once on mount (client-only; guarded for environments
+  // where localStorage is unavailable).
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(ONBOARDING_DISMISSED_KEY) === "1") {
+        setDismissed(true);
+      }
+    } catch {
+      // localStorage unavailable — treat as not dismissed.
+    }
+  }, []);
+
   useEffect(() => {
     if (fetchedRef.current) return;
     fetchedRef.current = true;
@@ -675,6 +697,20 @@ export function DashboardClient() {
     window.location.href = "/tailor?from=base";
   }, []);
 
+  const handleSkipOnboarding = useCallback(() => {
+    try {
+      localStorage.setItem(ONBOARDING_DISMISSED_KEY, "1");
+    } catch {
+      // localStorage unavailable — dismiss for this session only.
+    }
+    setDismissed(true);
+  }, []);
+
+  const handleStartAddResume = useCallback(() => {
+    setAddFormOpen(true);
+    basesSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
   const atLimit = baseResumes.length >= MAX_BASE_RESUMES;
   const recentTailorings = tailorings.slice(0, 5);
 
@@ -692,8 +728,21 @@ export function DashboardClient() {
         gap: "3rem",
       }}
     >
+      {/* ----- First-run welcome hero (new users only) --------------- */}
+      {shouldShowOnboarding({
+        basesLoading,
+        historyLoading,
+        basesError,
+        historyError,
+        baseResumeCount: baseResumes.length,
+        tailoringCount: tailorings.length,
+        dismissed,
+      }) && (
+        <OnboardingHero onAddResume={handleStartAddResume} onSkip={handleSkipOnboarding} />
+      )}
+
       {/* ----- Base resumes ------------------------------------------ */}
-      <section aria-labelledby="bases-heading">
+      <section aria-labelledby="bases-heading" ref={basesSectionRef}>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: "1.25rem" }}>
           <SectionHeading id="bases-heading">Base resumes</SectionHeading>
           <MetaLabel>{baseResumes.length} / {MAX_BASE_RESUMES}</MetaLabel>
@@ -721,7 +770,7 @@ export function DashboardClient() {
                 />
               ))
             )}
-            <AddBaseResumeForm onAdded={handleBaseAdded} atLimit={atLimit} />
+            <AddBaseResumeForm onAdded={handleBaseAdded} atLimit={atLimit} open={addFormOpen} onOpenChange={setAddFormOpen} />
           </div>
         )}
       </section>
